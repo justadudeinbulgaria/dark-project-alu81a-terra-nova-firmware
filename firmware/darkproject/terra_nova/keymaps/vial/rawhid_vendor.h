@@ -17,6 +17,8 @@ enum tn_rawhid_cmd {
     TN_CMD_GET_TRAINER_STATS   = 0x06,
     TN_CMD_RESET_TRAINER_STATS = 0x07,
     TN_CMD_SET_THEME           = 0x08,
+    TN_CMD_GET_HEALTH          = 0x09,
+    TN_CMD_RESET_HEALTH        = 0x0A,
 };
 
 typedef struct {
@@ -28,3 +30,4 @@ typedef struct {
 
 bool           rawhid_vendor_handle(uint8_t *data, uint8_t length);
 rawhid_alert_t rawhid_get_alert_state(void);
+void           rawhid_clear_alert(void);

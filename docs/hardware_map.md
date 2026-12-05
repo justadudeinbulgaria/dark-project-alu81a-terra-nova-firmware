@@ -123,18 +123,18 @@ Every pin below is **explicitly proven** as an Output or Alternate-Function Outp
 
 ## 8. Final Flash 3 (`darkproject/terra_nova:vial`) Build Metrics & Live Verification
 
-| Metric | Stock V0020 | Flash 1 (`bringup`) | Flash 3 (`vial` Full Custom + Dynamic Overlay & Bloom Fast-Path) |
+| Metric | Stock V0020 | Flash 1 (`bringup`) | Flash 3 (`vial` Full Custom + Safe Mode, Sparse Debounce & Bloom Fast-Path) |
 |---|---|---|---|
-| Binary Size (Flash) | 69,184 B | 38,532 B | **65,852 B** (`50.2%` of 128 KB target / `25.1%` of 256 KB die) |
-| SRAM Static (`.data`+`.bss`+stacks) | ~13 KB | 12,856 B (`15,816 B` free) | **23,200 B** (`5,472 B` free below `0x20007000`; 164 B shared Seascape/Game RAM overlay + 0 B SRAM `.rodata` 128-bit Bloom filter) |
+| Binary Size (Flash) | 69,184 B | 38,532 B | **69,724 B** (`53.2%` of 128 KB target / `26.6%` of 256 KB die) |
+| SRAM Static (`.data`+`.bss`+stacks) | ~13 KB | 12,856 B (`15,816 B` free) | **23,388 B** (`5,284 B` free below `0x20007000`; shared Seascape/Game RAM overlay + 0 B SRAM partitioned `.rodata` Bloom filters: 100% Std / 97% Game basic / 84% quantum rejection) |
 | External SPI NOR EEPROM Logical / Backing | 2,048 B / 4,096 B | 2,048 B / 4,096 B | **8,192 B / 65,536 B** (1× 64 KB block, 8× wear leveling) |
 | Dynamic Layers | 4 | 4 | **10** (`_WIN`, `_MAC`, `_GAME`, `_FN`, `_USER0.._USER5`) + Layer Lock (`Fn+L`) |
 | Vial Macro Slots / Buffer Size | 16 / ~783 B | 16 / ~1,100 B | **32 / 5,159 B** + On-the-fly RAM Dynamic Macros (`Fn+F4/F5/F6`, 64-event ring) |
 | Tap Dance / Combos / Key Overrides | Limited | Default | **32 / 32 / 32** (`Shift+Backspace=Delete` seeded in slot 0) |
-| RGB Peak Brightness Cap | 100 / 255 | 200 / 255 | **200 / 255** USB (~60% battery, ~40%/30 FPS eco `<=25%`) + 3-Theme Seascape (`Sunset`/`Night`/`Dawn`) + CS2 Tactical/GSI/Trainer + Radio/App pulses |
-| Competitive Controls | — | — | **3-Mode SOCD** (`OFF`/`Neutral` CS2-legal/`Last-Input`, `Fn+Z`/`Fn+X`) + Movement Trainer live session stats (`0xFC 0x06`/`0x07`) + CS2 GSI HP/Ammo/Flash |
-| Safety Guards | — | — | `Fn+Home` RAM soft-off (keeps `_FN`/status alive); `Fn+Backspace` (`QK_BOOT`) 1.5s hold; `Fn+Del` (`EE_CLR`) 3.0s hold |
-| Debounce Engine | `sym_defer_g` (5 ms) | `sym_defer_g` (5 ms) | **`asym_eager_defer_pk` / `sym_eager_pk` (`Fn+C`)** + runtime **`5 / 3 / 8 ms`** window (`Fn+V`, RAM-only) |
+| RGB Peak Brightness Cap | 100 / 255 | 200 / 255 | **200 / 255** USB (~60% bat, ~40%/30 FPS eco `<=25%`, 3 s sleep fade-out) + 3-Theme Seascape + Night Aurora + Rain (`Fn+R`) + 350 ms Cross-Fade + 100% Charge Pulse + WPM Bar (`Fn+Tab`) |
+| Competitive Controls | — | — | **3-Mode SOCD** (`OFF`/`Neutral`/`Last-Input`, **Game Mode only** — permanently disabled in Standard Mode) + Movement Trainer (`Normal`/`Strict <=8 ms`, live dashboard `trainer-live`) + CS2 GSI (HP/Ammo/Flash/DefuseKit/KillPulse) |
+| Safety & USB Security | — | — | **Hardware Safe Mode (`Fn+S`, persisted)**: linker-wrapped `raw_hid_receive` hard-blocks all USB/2.4G writes (VIA/Vial/EEPROM/RGB/macros/matrix/bootloader/vendor) while physical DFU (`Fn+Bspc` 1.5 s / `Esc` bootmagic) remains active; `Fn+Home` RAM soft-off; `Fn+Del` 3 s hold |
+| Debounce & Diagnostics | `sym_defer_g` (5 ms) | `sym_defer_g` (5 ms) | **Sparse bitmask (`__builtin_ctz`) `asym_eager_defer_pk` / `sym_eager_pk` (`Fn+C`)** + auto mode profile (**5 ms Std / 3 ms Game**, `Fn+V` cycles 5/3/8 ms) + RAM **Per-Key Chatter Health Monitor** (`0xFC 0x09`) |
 | IRQ Vector Parity vs Stock | Baseline | 100% (0 diffs) | **100% (0 diffs)** |
 | `tools/safety_audit.py` | — | PASS | **PASS** (`terra_nova` + `westberry/wireless`) |
-| Live Verification | Stock dump | Wired USB + 2.4G typing + 2.4G Vial `0xFF60` | **Wired USB + Vial v6 (`840 B`, 16 custom keycodes incl. `SEA THM`, `DEB MS`, `CS TRAIN`) + auto-seeded `_FN` slots + live `status`/`trainer-stats`/`theme`/`flags` over `0xFF60`** |
+| Live Verification | Stock dump | Wired USB + 2.4G typing + 2.4G Vial `0xFF60` | **Wired USB + Vial v6 (`928 B`, 19 custom keycodes incl. `SAFE LK`, `WPM BAR`, `SEA RN`) + 9 auto-seeded `_FN` slots + verified Standard-Mode SOCD lock + live `status`/`health`/`flags` over `0xFF60`** |

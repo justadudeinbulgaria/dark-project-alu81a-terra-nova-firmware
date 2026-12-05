@@ -12,6 +12,10 @@ REPEAT_KEY_ENABLE = yes
 LAYER_LOCK_ENABLE = yes
 DYNAMIC_MACRO_ENABLE = yes
 
+# Linker wrapper on raw_hid_receive enables Hardware Safe Mode (Fn + S) USB write-lock
+# without touching the vial-qmk submodule.
+LDFLAGS += -Wl,--wrap=raw_hid_receive
+
 RGB_MATRIX_CUSTOM_USER = yes
 DEBOUNCE_TYPE = custom
 

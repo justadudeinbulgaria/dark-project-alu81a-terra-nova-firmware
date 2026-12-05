@@ -39,6 +39,28 @@ CMD_SET_TACTICAL = 0x05
 CMD_GET_TRAINER_STATS = 0x06
 CMD_RESET_TRAINER_STATS = 0x07
 CMD_SET_THEME = 0x08
+CMD_GET_HEALTH = 0x09
+CMD_RESET_HEALTH = 0x0A
+
+MATRIX_KEY_NAMES: dict[tuple[int, int], str] = {
+    (0, 0): "Esc", (0, 1): "F1", (0, 2): "F2", (0, 3): "F3", (0, 4): "F4",
+    (0, 5): "F5", (0, 6): "F6", (0, 7): "F7", (0, 8): "F8", (0, 9): "F9",
+    (0, 10): "F10", (0, 11): "F11", (0, 12): "F12", (0, 13): "Del",
+    (1, 0): "~", (1, 1): "1", (1, 2): "2", (1, 3): "3", (1, 4): "4",
+    (1, 5): "5", (1, 6): "6", (1, 7): "7", (1, 8): "8", (1, 9): "9",
+    (1, 10): "0", (1, 11): "-", (1, 12): "=", (1, 13): "Backspace", (1, 14): "Home",
+    (2, 0): "Tab", (2, 1): "Q", (2, 2): "W", (2, 3): "E", (2, 4): "R",
+    (2, 5): "T", (2, 6): "Y", (2, 7): "U", (2, 8): "I", (2, 9): "O",
+    (2, 10): "P", (2, 11): "[", (2, 12): "]", (2, 13): "\\", (2, 14): "End",
+    (3, 0): "Caps", (3, 1): "A", (3, 2): "S", (3, 3): "D", (3, 4): "F",
+    (3, 5): "G", (3, 6): "H", (3, 7): "J", (3, 8): "K", (3, 9): "L",
+    (3, 10): ";", (3, 11): "'", (3, 12): "Enter", (3, 13): "PgUp",
+    (4, 0): "LShift", (4, 1): "Z", (4, 2): "X", (4, 3): "C", (4, 4): "V",
+    (4, 5): "B", (4, 6): "N", (4, 7): "M", (4, 8): ",", (4, 9): ".",
+    (4, 10): "/", (4, 11): "RShift", (4, 12): "Up", (4, 13): "PgDn",
+    (5, 0): "LCtrl", (5, 1): "LWin", (5, 2): "LAlt", (5, 3): "Space",
+    (5, 10): "RAlt", (5, 11): "Fn", (5, 12): "Left", (5, 13): "Down", (5, 14): "Right",
+}
 
 SOCD_MODE_NAMES = {
     0: "OFF",
@@ -143,6 +165,17 @@ class TerraNovaStatus:
     bhop_streak: int = 0
     seascape_theme: int = 0
     debounce_ms: int = 5
+    safe_mode: bool = False
+    wpm_live: int = 0
+    wpm_peak: int = 0
+    rain_enabled: bool = False
+    trainer_strict: bool = False
+
+
+@dataclass
+class SwitchHealthReport:
+    total_chatter: int
+    top_keys: list[tuple[int, int, int]]  # (row, col, count)
 
 
 @dataclass
@@ -245,12 +278,16 @@ def build_set_runtime_flags_packet(
     socd_ws: Optional[Union[bool, int, str]] = None,
     debounce_mode: Optional[int] = None,
     debounce_ms: Optional[int] = None,
+    trainer_strict: Optional[bool] = None,
+    rain: Optional[bool] = None,
 ) -> bytes:
     b_ad = _encode_socd_mode(socd_ad)
     b_ws = _encode_socd_mode(socd_ws)
     b_db = 0xFF if debounce_mode is None else (1 if int(debounce_mode) == 1 else 0)
     b_ms = 0xFF if debounce_ms is None else max(3, min(15, int(debounce_ms)))
-    return _pad32(bytes([VENDOR_PREFIX, CMD_SET_RUNTIME_FLAGS, b_ad, b_ws, b_db, b_ms]))
+    b_st = 0xFF if trainer_strict is None else (2 if trainer_strict else 1)
+    b_rn = 0xFF if rain is None else (2 if rain else 1)
+    return _pad32(bytes([VENDOR_PREFIX, CMD_SET_RUNTIME_FLAGS, b_ad, b_ws, b_db, b_ms, b_st, b_rn]))
 
 
 def build_set_tactical_packet(
@@ -260,13 +297,23 @@ def build_set_tactical_packet(
     ammo_low: bool = False,
     hp_pct: int = 0,
     flash_lvl: int = 0,
+    has_defuse_kit: bool = False,
+    kill_pulse: bool = False,
 ) -> bytes:
     slot = max(0, min(5, int(active_slot)))
     c4 = max(0, min(12, int(c4_leds)))
-    gsi_flags = 0x01 if ammo_low else 0x00
+    gsi_flags = (0x01 if ammo_low else 0x00) | (0x02 if has_defuse_kit else 0x00) | (0x04 if kill_pulse else 0x00)
     hp = max(0, min(100, int(hp_pct)))
     flash = max(0, min(255, int(flash_lvl)))
     return _pad32(bytes([VENDOR_PREFIX, CMD_SET_TACTICAL, 1 if game_active else 0, slot, c4, gsi_flags, hp, flash]))
+
+
+def build_get_health_packet() -> bytes:
+    return _pad32(bytes([VENDOR_PREFIX, CMD_GET_HEALTH]))
+
+
+def build_reset_health_packet() -> bytes:
+    return _pad32(bytes([VENDOR_PREFIX, CMD_RESET_HEALTH]))
 
 
 def build_get_trainer_stats_packet() -> bytes:
@@ -307,6 +354,7 @@ def parse_status_reply(reply: bytes) -> Optional[TerraNovaStatus]:
         ws_mode = 2
 
     has_ext = len(reply) >= 21 and reply[20] != 0
+    has_v3 = len(reply) >= 26 and has_ext
     return TerraNovaStatus(
         active_layer=reply[2],
         default_os=reply[3],
@@ -330,7 +378,26 @@ def parse_status_reply(reply: bytes) -> Optional[TerraNovaStatus]:
         bhop_streak=reply[18] if has_ext else 0,
         seascape_theme=reply[19] if has_ext else 0,
         debounce_ms=reply[20] if has_ext else 5,
+        safe_mode=bool(reply[21]) if has_v3 else False,
+        wpm_live=reply[22] if has_v3 else 0,
+        wpm_peak=reply[23] if has_v3 else 0,
+        rain_enabled=bool(reply[24]) if has_v3 else False,
+        trainer_strict=bool(reply[25]) if has_v3 else False,
     )
+
+
+def parse_health_reply(reply: bytes) -> Optional[SwitchHealthReport]:
+    if not reply or len(reply) < 29:
+        return None
+    if reply[0] != VENDOR_PREFIX or reply[1] != CMD_GET_HEALTH:
+        return None
+    total = struct.unpack_from("<H", reply, 2)[0]
+    count = min(8, reply[4])
+    entries: list[tuple[int, int, int]] = []
+    for i in range(count):
+        base = 5 + i * 3
+        entries.append((reply[base], reply[base + 1], reply[base + 2]))
+    return SwitchHealthReport(total_chatter=total, top_keys=entries)
 
 
 def parse_trainer_stats_reply(reply: bytes) -> Optional[TrainerSessionStats]:
@@ -375,6 +442,9 @@ class CS2GsiTracker:
         self._last_ammo_low: bool = False
         self._last_hp_pct: int = 0
         self._last_flash_lvl: int = 0
+        self._last_defuse_kit: bool = False
+        self._last_round_kills: int = 0
+        self._pending_kill_pulse: bool = False
 
     def update(self, payload: dict[str, Any], now: Optional[float] = None) -> tuple[bool, int, int]:
         ts = time.monotonic() if now is None else now
@@ -401,11 +471,18 @@ class CS2GsiTracker:
         if isinstance(pstate, dict):
             hp = pstate.get("health")
             fl = pstate.get("flashed")
+            rk = pstate.get("round_kills")
             self._last_hp_pct = max(0, min(100, int(hp))) if isinstance(hp, (int, float)) else 0
             self._last_flash_lvl = max(0, min(255, int(fl))) if isinstance(fl, (int, float)) else 0
+            self._last_defuse_kit = bool(pstate.get("defusekit", False))
+            if isinstance(rk, int):
+                if rk > self._last_round_kills:
+                    self._pending_kill_pulse = True
+                self._last_round_kills = rk
         else:
             self._last_hp_pct = 0
             self._last_flash_lvl = 0
+            self._last_defuse_kit = False
 
         round_info = payload.get("round", {})
         bomb_state = str(round_info.get("bomb", "")).strip().lower() if isinstance(round_info, dict) else ""
@@ -449,6 +526,15 @@ class CS2GsiTracker:
     @property
     def last_flash_lvl(self) -> int:
         return self._last_flash_lvl
+
+    @property
+    def last_defuse_kit(self) -> bool:
+        return self._last_defuse_kit
+
+    def consume_kill_pulse(self) -> bool:
+        val = self._pending_kill_pulse
+        self._pending_kill_pulse = False
+        return val
 
 
 class TerraNovaHID:
@@ -574,8 +660,12 @@ class TerraNovaHID:
         socd_ws: Optional[Union[bool, int, str]] = None,
         debounce_mode: Optional[int] = None,
         debounce_ms: Optional[int] = None,
+        trainer_strict: Optional[bool] = None,
+        rain: Optional[bool] = None,
     ) -> bool:
-        resp = self.exchange(build_set_runtime_flags_packet(socd_ad, socd_ws, debounce_mode, debounce_ms))
+        resp = self.exchange(
+            build_set_runtime_flags_packet(socd_ad, socd_ws, debounce_mode, debounce_ms, trainer_strict, rain)
+        )
         return bool(resp and resp[0] == VENDOR_PREFIX and resp[1] == CMD_SET_RUNTIME_FLAGS)
 
     def set_tactical(
@@ -586,11 +676,23 @@ class TerraNovaHID:
         ammo_low: bool = False,
         hp_pct: int = 0,
         flash_lvl: int = 0,
+        has_defuse_kit: bool = False,
+        kill_pulse: bool = False,
     ) -> bool:
         resp = self.exchange(
-            build_set_tactical_packet(game_active, active_slot, c4_leds, ammo_low, hp_pct, flash_lvl)
+            build_set_tactical_packet(
+                game_active, active_slot, c4_leds, ammo_low, hp_pct, flash_lvl, has_defuse_kit, kill_pulse
+            )
         )
         return bool(resp and resp[0] == VENDOR_PREFIX and resp[1] == CMD_SET_TACTICAL)
+
+    def get_health(self) -> Optional[SwitchHealthReport]:
+        resp = self.exchange(build_get_health_packet())
+        return parse_health_reply(resp) if resp else None
+
+    def reset_health(self) -> bool:
+        resp = self.exchange(build_reset_health_packet())
+        return bool(resp and resp[0] == VENDOR_PREFIX and resp[1] == CMD_RESET_HEALTH)
 
     def get_trainer_stats(self) -> Optional[TrainerSessionStats]:
         resp = self.exchange(build_get_trainer_stats_packet())
@@ -716,7 +818,7 @@ def run_daemon(
     tracker = CS2GsiTracker()
     state_lock = threading.Lock()
     last_layer: Optional[int] = -1  # sentinel
-    last_tactical: tuple[bool, int, int, bool, int, int] = (False, 0, 0, False, 0, 0)
+    last_tactical: tuple[bool, int, int, bool, int, int, bool] = (False, 0, 0, False, 0, 0, False)
     last_theme: Optional[int] = None
     gsi_focused = False
 
@@ -727,18 +829,21 @@ def run_daemon(
         ammo_low: bool = False,
         hp_pct: int = 0,
         flash_lvl: int = 0,
+        has_defuse_kit: bool = False,
+        kill_pulse: bool = False,
     ) -> None:
         nonlocal last_tactical
-        nxt = (active, slot, c4, ammo_low, hp_pct, flash_lvl)
+        nxt = (active, slot, c4, ammo_low, hp_pct, flash_lvl, has_defuse_kit)
         with state_lock:
-            if nxt == last_tactical:
+            if nxt == last_tactical and not kill_pulse:
                 return
-            if client.set_tactical(active, slot, c4, ammo_low, hp_pct, flash_lvl):
+            if client.set_tactical(active, slot, c4, ammo_low, hp_pct, flash_lvl, has_defuse_kit, kill_pulse):
                 last_tactical = nxt
 
     def on_gsi_update(active: bool, slot: int, c4: int) -> None:
         with state_lock:
             focused = gsi_focused
+        kp = tracker.consume_kill_pulse() if focused else False
         push_tactical(
             active and focused,
             slot,
@@ -746,6 +851,8 @@ def run_daemon(
             tracker.last_ammo_low,
             tracker.last_hp_pct,
             tracker.last_flash_lvl,
+            tracker.last_defuse_kit,
+            kp,
         )
 
     server: Optional[HTTPServer] = None
@@ -787,9 +894,10 @@ def run_daemon(
                     tracker.last_ammo_low,
                     tracker.last_hp_pct,
                     tracker.last_flash_lvl,
+                    tracker.last_defuse_kit,
                 )
             elif was_tactical:
-                push_tactical(False, 0, 0, False, 0, 0)
+                push_tactical(False, 0, 0, False, 0, 0, False)
 
             time.sleep(poll_s)
     except KeyboardInterrupt:
@@ -815,11 +923,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_alert.add_argument("b", type=int)
     p_alert.add_argument("duration_100ms", type=int, help="Duration in 100ms ticks (e.g. 15 = 1.5s)")
 
-    p_flags = sub.add_parser("flags", help="Set RAM-only 3-mode SOCD / debounce flags")
+    p_flags = sub.add_parser("flags", help="Set RAM-only 3-mode SOCD / debounce / trainer / rain flags")
     p_flags.add_argument("--socd-ad", choices=["0", "1", "2", "off", "neutral", "last"], default=None)
     p_flags.add_argument("--socd-ws", choices=["0", "1", "2", "off", "neutral", "last"], default=None)
     p_flags.add_argument("--debounce", choices=["asym", "sym"], default=None)
     p_flags.add_argument("--debounce-ms", type=int, choices=[3, 5, 8], default=None)
+    p_flags.add_argument("--trainer-strict", type=int, choices=[0, 1], default=None)
+    p_flags.add_argument("--rain", type=int, choices=[0, 1], default=None)
 
     p_tac = sub.add_parser("tactical", help="Manually set CS2 tactical display state (RAM)")
     p_tac.add_argument("active", type=int, choices=[0, 1])
@@ -828,9 +938,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_tac.add_argument("--ammo-low", action="store_true", help="Pulse R key for low magazine (<25%)")
     p_tac.add_argument("--hp", type=int, default=0, help="Player HP 0..100 (<=25 pulses Esc/~)")
     p_tac.add_argument("--flash", type=int, default=0, help="Flashbang blind level 0..255")
+    p_tac.add_argument("--defuse-kit", action="store_true", help="Enable 5s kit C4 danger threshold")
+    p_tac.add_argument("--kill-pulse", action="store_true", help="Trigger 400ms emerald kill confirmation edge flash")
 
     p_stats = sub.add_parser("trainer-stats", help="Read live CS2 Movement Trainer session telemetry (RAM)")
     p_stats.add_argument("--reset", action="store_true", help="Reset session counters after reading")
+
+    p_live = sub.add_parser("trainer-live", help="Live streaming CS2 Movement Trainer terminal dashboard")
+    p_live.add_argument("--interval", type=float, default=0.4, help="Refresh interval in seconds")
+
+    p_health = sub.add_parser("health", help="Inspect per-key mechanical chatter / switch health monitor (RAM)")
+    p_health.add_argument("--reset", action="store_true", help="Reset chatter counters after reading")
 
     p_theme = sub.add_parser("theme", help="Switch Normal Mode Living Seascape theme in RAM")
     p_theme.add_argument("theme", choices=["sunset", "night", "dawn", "auto"])
@@ -866,13 +984,16 @@ def main(argv: Optional[list[str]] = None) -> int:
             pwr = "USB" if st.usb_powered else ("ECO" if 0 < st.battery_pct <= 25 else "BAT")
             print(
                 f"Transport={dev} ({pwr})  Battery={st.battery_pct}%{' (CHARGING)' if st.charging else ''}  "
-                f"Layer={st.active_layer}  BaseOS={'Mac' if st.default_os else 'Win'}\n"
+                f"Layer={st.active_layer}  BaseOS={'Mac' if st.default_os else 'Win'}  "
+                f"SafeMode={'ON [USB LOCKED]' if st.safe_mode else 'OFF'}\n"
                 f"GamingMode={'ON' if st.gaming_mode else 'OFF'}  "
                 f"SOCD(A+D={ad_name}, W+S={ws_name})  "
                 f"Debounce={deb} ({st.debounce_ms}ms)\n"
-                f"SeascapeTheme={theme_name}  RGB={'OFF' if st.rgb_user_off else 'ON'}  "
-                f"Trainer={'ON' if st.trainer_on else 'OFF'} (streak={st.bhop_streak})  "
-                f"Tactical={'ON' if st.tactical_active else 'OFF'}  Slot={st.active_slot}  C4_LEDs={st.c4_leds}/12"
+                f"Seascape={theme_name}{' +Rain' if st.rain_enabled else ''}  "
+                f"WPM={st.wpm_live} (peak {st.wpm_peak})  RGB={'OFF' if st.rgb_user_off else 'ON'}\n"
+                f"Trainer={'ON' if st.trainer_on else 'OFF'}{'[STRICT]' if st.trainer_strict else ''} "
+                f"(streak={st.bhop_streak})  Tactical={'ON' if st.tactical_active else 'OFF'}  "
+                f"Slot={st.active_slot}  C4_LEDs={st.c4_leds}/12"
             )
             return 0
 
@@ -894,6 +1015,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 socd_ws=args.socd_ws,
                 debounce_mode=deb,
                 debounce_ms=args.debounce_ms,
+                trainer_strict=None if args.trainer_strict is None else bool(args.trainer_strict),
+                rain=None if args.rain is None else bool(args.rain),
             )
             print("OK" if ok else "FAILED")
             return 0 if ok else 1
@@ -906,6 +1029,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 ammo_low=args.ammo_low,
                 hp_pct=args.hp,
                 flash_lvl=args.flash,
+                has_defuse_kit=args.defuse_kit,
+                kill_pulse=args.kill_pulse,
             )
             print("OK" if ok else "FAILED")
             return 0 if ok else 1
@@ -913,7 +1038,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.cmd == "trainer-stats":
             st = client.get_trainer_stats()
             if st is None:
-                print("Terra Nova RawHID (0xFF60) not found or no reply.", file=sys.stderr)
+                print("Terra Nova RawHID (0xFF60) not found or no reply (check SafeMode).", file=sys.stderr)
                 return 1
             print(
                 f"Counter-Strafe: {st.strafe_perf}/{st.strafe_total} perfect ({st.strafe_perf_pct:.1f}%)  "
@@ -925,6 +1050,52 @@ def main(argv: Optional[list[str]] = None) -> int:
             )
             if args.reset:
                 ok = client.reset_trainer_stats()
+                print("Reset: OK" if ok else "Reset: FAILED")
+                return 0 if ok else 1
+            return 0
+
+        if args.cmd == "trainer-live":
+            print("Terra Nova CS2 Movement Trainer Live Dashboard (Ctrl+C to stop)...")
+            try:
+                while True:
+                    s = client.get_status()
+                    t = client.get_trainer_stats()
+                    if s is None or t is None:
+                        sys.stdout.write("\rWaiting for Terra Nova (0xFF60)... (check SafeMode)   ")
+                        sys.stdout.flush()
+                    else:
+                        mode = "STRICT (<=8ms)" if s.trainer_strict else "NORMAL (<=14ms)"
+                        sys.stdout.write(
+                            "\033[2J\033[H"
+                            f"=== Terra Nova CS2 Movement Trainer [{mode}] ===\n"
+                            f"GameMode={'ON' if s.gaming_mode else 'OFF'}  Tactical={'ON' if s.tactical_active else 'OFF'}  "
+                            f"Trainer={'ARMED' if s.trainer_on else 'OFF'}  Debounce={s.debounce_ms}ms\n\n"
+                            f"Counter-Strafe : {t.strafe_perf:4d}/{t.strafe_total:<4d} ({t.strafe_perf_pct:5.1f}%)  "
+                            f"Overlaps={t.strafe_overlaps:<3d}  AvgGap={t.strafe_avg_gap_ms:5.1f} ms\n"
+                            f"Bhop Rhythm    : {t.bhop_perf:4d}/{t.bhop_attempts:<4d} ({t.bhop_perf_pct:5.1f}%)  "
+                            f"LiveStreak={s.bhop_streak:<2d}  BestStreak={t.bhop_best_streak}\n"
+                            f"Crouch-Jump    : {t.cj_perf:4d}/{t.cj_attempts:<4d} ({t.cj_perf_pct:5.1f}%)  "
+                            f"Jumpbug={t.jb_hits}/{t.jb_attempts}\n"
+                        )
+                        sys.stdout.flush()
+                    time.sleep(max(0.1, args.interval))
+            except KeyboardInterrupt:
+                return 0
+
+        if args.cmd == "health":
+            rep = client.get_health()
+            if rep is None:
+                print("Terra Nova RawHID (0xFF60) not found or no reply (check SafeMode).", file=sys.stderr)
+                return 1
+            print(f"Total detected sub-25ms mechanical chatter events: {rep.total_chatter}")
+            if not rep.top_keys:
+                print("All 81 switches clean (0 chatter events).")
+            else:
+                for row, col, cnt in rep.top_keys:
+                    kname = MATRIX_KEY_NAMES.get((row, col), f"R{row}C{col}")
+                    print(f"  - {kname:10s} [{row},{col}]: {cnt} event(s)")
+            if args.reset:
+                ok = client.reset_health()
                 print("Reset: OK" if ok else "Reset: FAILED")
                 return 0 if ok else 1
             return 0

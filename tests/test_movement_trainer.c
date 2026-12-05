@@ -317,6 +317,33 @@ static void test_session_telemetry_counters(void) {
     assert(st.stats.strafe_total == 0 && st.stats.bhop_best_streak == 0 && st.stats.jb_hits == 0);
 }
 
+static void test_strict_mode_windows(void) {
+    mt_state_t st;
+    mt_init(&st);
+    mt_toggle(&st, true, true);
+    st.strict_mode = true;
+
+    /* 11 ms gap is PERF in normal (<=14ms) but WIDE in strict (<=8ms) */
+    mt_on_a(&st, true, true, 100);
+    mt_on_a(&st, true, false, 150);
+    mt_on_d(&st, true, true, 161);
+    assert(st.strafe_grade == MT_GRADE_EARLY_GAP);
+
+    /* 7 ms gap is PERF in strict mode */
+    mt_on_d(&st, true, false, 200);
+    mt_on_a(&st, true, true, 207);
+    assert(st.strafe_grade == MT_GRADE_PERF);
+
+    /* +10 ms bhop error is PERF in normal (<=12ms) but LATE in strict (<=8ms) */
+    mt_on_space(&st, true, true, 1000);
+    mt_on_space(&st, true, true, 1744);
+    assert(st.bhop_grade == MT_GRADE_LATE_OVERLAP);
+
+    /* +6 ms bhop error is PERF in strict mode */
+    mt_on_space(&st, true, true, 2484);
+    assert(st.bhop_grade == MT_GRADE_PERF);
+}
+
 int main(void) {
     test_toggle_and_reset();
     test_strafe_sync_and_overlap();
@@ -326,6 +353,7 @@ int main(void) {
     test_home_end_tactical_chord();
     test_bhop_streak_and_grade_expiry();
     test_session_telemetry_counters();
+    test_strict_mode_windows();
     printf("test_movement_trainer: ALL TESTS PASSED\n");
     return 0;
 }

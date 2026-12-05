@@ -93,14 +93,16 @@ static void tn_render_fn_mask(uint8_t led_min, uint8_t led_max, uint8_t bright) 
                     else                    { cr = 20;  cg = 110; cb = 255; }
                 } break;
 
-                /* 3-Mode SOCD color coding: OFF=dim amber, NEUTRAL(CS2-legal)=bright cyan, LAST_INPUT=bright amber */
+                /* 3-Mode SOCD color coding (Game Mode only; locked dim in Standard Mode) */
                 case TN_SOCD_TOG:
-                    if (socd->ad_mode == SOCD_MODE_NEUTRAL)         { cr = 0;   cg = 235; cb = 255; }
+                    if (socd == NULL)                               { cr = 28;  cg = 22;  cb = 16;  }
+                    else if (socd->ad_mode == SOCD_MODE_NEUTRAL)    { cr = 0;   cg = 235; cb = 255; }
                     else if (socd->ad_mode == SOCD_MODE_LAST_INPUT) { cr = 255; cg = 185; cb = 20;  }
                     else                                            { cr = 80;  cg = 55;  cb = 12;  }
                     break;
                 case TN_SOCD_WS_TOG:
-                    if (socd->ws_mode == SOCD_MODE_NEUTRAL)         { cr = 0;   cg = 235; cb = 255; }
+                    if (socd == NULL)                               { cr = 28;  cg = 22;  cb = 16;  }
+                    else if (socd->ws_mode == SOCD_MODE_NEUTRAL)    { cr = 0;   cg = 235; cb = 255; }
                     else if (socd->ws_mode == SOCD_MODE_LAST_INPUT) { cr = 255; cg = 185; cb = 20;  }
                     else                                            { cr = 80;  cg = 55;  cb = 12;  }
                     break;
@@ -130,6 +132,17 @@ static void tn_render_fn_mask(uint8_t led_min, uint8_t led_max, uint8_t bright) 
                     else if (th == TN_THEME_DAWN) { cr = 255; cg = 130; cb = 180; } /* Sakura pink */
                     else                          { cr = 255; cg = 165; cb = 40;  } /* Sunset gold */
                 } break;
+                case TN_RAIN_TOG:
+                    if (tn_is_rain_enabled()) { cr = 80; cg = 195; cb = 255; }
+                    else                      { cr = 30; cg = 65;  cb = 110; }
+                    break;
+                case TN_WPM_BAR:
+                    cr = 40; cg = 235; cb = 255;
+                    break;
+                case TN_SAFE_MODE:
+                    if (tn_is_safe_mode()) { cr = 0;  cg = 255; cb = 140; } /* Bright shield emerald when locked */
+                    else                   { cr = 45; cg = 75;  cb = 95;  } /* Dim slate when unlocked */
+                    break;
                 case RM_TOGG:
                     if (tn_is_rgb_user_off()) { cr = 95;  cg = 30; cb = 110; }
                     else                      { cr = 220; cg = 70; cb = 255; }
@@ -261,6 +274,27 @@ void rgb_shaders_render(uint8_t led_min, uint8_t led_max) {
         return;
     }
 
+    /* 2b. Fn + Tab live typing WPM bar across 1..0 (10 WPM per LED, color-graded) */
+    if (tn_is_wpm_bar_active()) {
+        uint8_t wpm_live = 0, wpm_peak = 0;
+        tn_get_wpm_stats(&wpm_live, &wpm_peak);
+        uint8_t lit = (wpm_live == 0U) ? 0U : (uint8_t)((wpm_live + 9U) / 10U);
+        if (lit > 10U) lit = 10U;
+
+        uint8_t cr = 40, cg = 200, cb = 255;
+        if      (wpm_live >= 110U) { cr = 255; cg = 60;  cb = 220; } /* 110+ WPM: Neon Magenta */
+        else if (wpm_live >= 80U)  { cr = 255; cg = 195; cb = 35;  } /* 80-109 WPM: Gold */
+        else if (wpm_live >= 40U)  { cr = 30;  cg = 255; cb = 120; } /* 40-79 WPM: Emerald */
+
+        for (uint8_t i = led_min; i < led_max; i++) {
+            rgb_matrix_set_color(i, 0, 0, 0);
+        }
+        for (uint8_t k = 0; k < lit; k++) {
+            RGB_MATRIX_INDICATOR_SET_COLOR(tn_bat_bar_leds[k], tn_scale_u8(cr, bright), tn_scale_u8(cg, bright), tn_scale_u8(cb, bright));
+        }
+        return;
+    }
+
     /* 3. Active-bind layer masking while holding Fn */
     if (IS_LAYER_ON(_FN)) {
         tn_render_fn_mask(led_min, led_max, bright);
@@ -339,6 +373,27 @@ void rgb_shaders_render(uint8_t led_min, uint8_t led_max) {
                                        tn_scale_u8(badge_rgb[slot][0], bright),
                                        tn_scale_u8(badge_rgb[slot][1], bright),
                                        tn_scale_u8(badge_rgb[slot][2], bright));
+    }
+
+    /* 6b. Hardware Safe Mode toggle confirmation pulse (0.8s emerald=LOCKED, amber=UNLOCKED on 'S') */
+    bool safe_locked = false;
+    if (tn_get_safe_pulse(&safe_locked)) {
+        uint8_t s_led = g_led_config.matrix_co[3][2]; /* 'S' key */
+        if (safe_locked) {
+            RGB_MATRIX_INDICATOR_SET_COLOR(s_led, 0, bright, tn_scale_u8(140, bright));
+        } else {
+            RGB_MATRIX_INDICATOR_SET_COLOR(s_led, bright, tn_scale_u8(170, bright), tn_scale_u8(25, bright));
+        }
+    }
+
+    /* 6c. 100% Battery charge-complete 3 s emerald wave across 1..0 */
+    if (tn_get_charge_done_pulse()) {
+        uint8_t phase = (uint8_t)(sync_timer_read32() >> 2);
+        for (uint8_t k = 0; k < 10U; k++) {
+            uint8_t w = (uint8_t)(80U + (sin8((uint8_t)(phase - k * 24U)) * 175U >> 8));
+            uint8_t s = tn_scale_u8(bright, w);
+            RGB_MATRIX_INDICATOR_SET_COLOR(tn_bat_bar_leds[k], 0, s, tn_scale_u8(110, s));
+        }
     }
 
     /* 7. Wireless reconnecting/pairing blink, OR 0.8s radio switch confirmation pulse, OR <=15% low-bat pulse */

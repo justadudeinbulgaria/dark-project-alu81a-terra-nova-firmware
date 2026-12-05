@@ -9,10 +9,13 @@
 #include <stdint.h>
 
 /* Timing constants (all milliseconds) */
-#define BHOP_AIRTIME_STAND_MS  734U
-#define BHOP_AIRTIME_CROUCH_MS 789U
-#define BHOP_PERF_WINDOW_MS    12
-#define BHOP_CHAIN_TIMEOUT_MS  1100U
+#define BHOP_AIRTIME_STAND_MS     734U
+#define BHOP_AIRTIME_CROUCH_MS    789U
+#define BHOP_PERF_WINDOW_MS       12
+#define BHOP_PERF_STRICT_MS       8
+#define BHOP_CHAIN_TIMEOUT_MS     1100U
+#define MT_STRAFE_PERF_NORMAL_MS  14U
+#define MT_STRAFE_PERF_STRICT_MS  8U
 
 /* Grade codes shared with rgb_matrix_user.inc */
 enum mt_grade {
@@ -40,6 +43,7 @@ typedef struct {
 
 typedef struct {
     bool     trainer_on;
+    bool     strict_mode; /* true = <=8ms strict strafe/bhop; false = <=14ms/12ms normal */
 
     /* Bhop state */
     bool     bhop_airborne;

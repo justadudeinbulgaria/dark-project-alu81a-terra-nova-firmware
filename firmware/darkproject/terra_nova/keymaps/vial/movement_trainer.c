@@ -139,8 +139,9 @@ void mt_tick(mt_state_t *st, bool trainer_live, uint32_t now_ms) {
 }
 
 static inline void mt_record_strafe_gap(mt_state_t *st, uint32_t gap, uint32_t now_ms) {
-    if (gap <= 14U) {
-        st->strafe_grade = MT_GRADE_PERF; /* PERF <= 14 ms */
+    uint32_t perf_win = st->strict_mode ? MT_STRAFE_PERF_STRICT_MS : MT_STRAFE_PERF_NORMAL_MS;
+    if (gap <= perf_win) {
+        st->strafe_grade = MT_GRADE_PERF; /* PERF <= 14 ms (normal) or <= 8 ms (strict) */
         st->strafe_fb_ts = now_ms;
         if (st->stats.strafe_total < 65535U) st->stats.strafe_total++;
         if (st->stats.strafe_perf < 65535U) st->stats.strafe_perf++;
@@ -250,8 +251,9 @@ void mt_on_space(mt_state_t *st, bool trainer_live, bool pressed, uint32_t now_m
 
         if (dt >= 450U && dt <= 1000U) {
             if (st->stats.bhop_attempts < 65535U) st->stats.bhop_attempts++;
-            int32_t err = (int32_t)dt - (int32_t)target;
-            if (err >= -BHOP_PERF_WINDOW_MS && err <= BHOP_PERF_WINDOW_MS) {
+            int32_t err      = (int32_t)dt - (int32_t)target;
+            int32_t bhop_win = st->strict_mode ? BHOP_PERF_STRICT_MS : BHOP_PERF_WINDOW_MS;
+            if (err >= -bhop_win && err <= bhop_win) {
                 st->bhop_grade = MT_GRADE_PERF;
                 if (st->stats.bhop_perf < 65535U) st->stats.bhop_perf++;
                 if (st->bhop_streak < 255U) {
@@ -260,7 +262,7 @@ void mt_on_space(mt_state_t *st, bool trainer_live, bool pressed, uint32_t now_m
                 if (st->bhop_streak > st->stats.bhop_best_streak) {
                     st->stats.bhop_best_streak = st->bhop_streak;
                 }
-            } else if (err < -BHOP_PERF_WINDOW_MS) {
+            } else if (err < -bhop_win) {
                 st->bhop_grade  = MT_GRADE_EARLY_GAP;
                 st->bhop_streak = 0;
             } else {

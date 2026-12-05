@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * Secondary RawHID (0xFF60) vendor router for Terra Nova.
- * Handles 0xFC vendor commands and 0xAB CS2 tactical shortcut in RAM only (zero EEPROM writes).
- * VIA/Vial packets never reach here (via.c routes only unknown command IDs to raw_hid_receive_kb).
+ * Secondary RawHID (0xFF60) vendor router + Hardware Safe Mode USB firewall for Terra Nova.
+ * - Handles 0xFC vendor commands and 0xAB CS2 tactical shortcut in RAM only (zero EEPROM writes).
+ * - When Hardware Safe Mode (Fn + S) is active, __wrap_raw_hid_receive hard-blocks ALL USB/2.4G
+ *   modifications (VIA, Vial, EEPROM resets, keymap/macro/RGB writes, matrix snooping, bootloader
+ *   jumps, and vendor writes) while allowing strictly read-only status (0xFC 0x01).
  */
 
 #include QMK_KEYBOARD_H
+#include "raw_hid.h"
+#include "via.h"
 #include "terra_nova.h"
 #include "tn_state.h"
 #include "rawhid_vendor.h"
+
+extern void __real_raw_hid_receive(uint8_t *data, uint8_t length);
 
 static bool     g_alert_active      = false;
 static uint8_t  g_alert_r           = 0;
@@ -29,6 +35,10 @@ static inline void put_u32_le(uint8_t *dst, uint32_t v) {
     dst[3] = (uint8_t)((v >> 24) & 0xFFU);
 }
 
+void rawhid_clear_alert(void) {
+    g_alert_active = false;
+}
+
 rawhid_alert_t rawhid_get_alert_state(void) {
     if (g_alert_active && sync_timer_elapsed32(g_alert_start_ms) >= g_alert_duration_ms) {
         g_alert_active = false;
@@ -42,8 +52,32 @@ rawhid_alert_t rawhid_get_alert_state(void) {
     return st;
 }
 
+/* Linker-wrapped entry point for ALL USB & 2.4GHz RawHID packets (before via.c / vial.c).
+ * Hardware Safe Mode (Fn + S) blocks every USB manipulation here — only physical DFU keys
+ * or physical Fn + S can bypass/disable it. */
+void __attribute__((used, noinline)) __wrap_raw_hid_receive(uint8_t *data, uint8_t length) {
+    if (tn_is_safe_mode()) {
+        if (data != NULL && length >= 2 && data[0] == TN_RAWHID_VENDOR_PREFIX && data[1] == TN_CMD_GET_STATUS) {
+            rawhid_vendor_handle(data, length);
+            raw_hid_send(data, length);
+            return;
+        }
+        if (data != NULL && length >= 1) {
+            data[0] = id_unhandled;
+        }
+        raw_hid_send(data, length);
+        return;
+    }
+    __real_raw_hid_receive(data, length);
+}
+
 bool rawhid_vendor_handle(uint8_t *data, uint8_t length) {
     if (!data || length < 4) {
+        return false;
+    }
+
+    /* Defense-in-depth: never accept mutations if Safe Mode is active */
+    if (tn_is_safe_mode() && !(data[0] == TN_RAWHID_VENDOR_PREFIX && data[1] == TN_CMD_GET_STATUS)) {
         return false;
     }
 
@@ -91,6 +125,15 @@ bool rawhid_vendor_handle(uint8_t *data, uint8_t length) {
                 data[19] = (uint8_t)tn_get_seascape_theme();
                 data[20] = tn_get_debounce_ms();
             }
+            if (length >= 26) {
+                uint8_t wpm_live = 0, wpm_peak = 0;
+                tn_get_wpm_stats(&wpm_live, &wpm_peak);
+                data[21] = tn_is_safe_mode() ? 1 : 0;
+                data[22] = wpm_live;
+                data[23] = wpm_peak;
+                data[24] = tn_is_rain_enabled() ? 1 : 0;
+                data[25] = tn_is_trainer_strict() ? 1 : 0;
+            }
             return true;
         }
 
@@ -126,15 +169,24 @@ bool rawhid_vendor_handle(uint8_t *data, uint8_t length) {
             if (length < 5) {
                 return false;
             }
-            const socd_state_t *cur     = tn_get_socd_state();
-            socd_mode_t         ad_mode = (data[2] == 0xFFU) ? cur->ad_mode : (socd_mode_t)data[2];
-            socd_mode_t         ws_mode = (data[3] == 0xFFU) ? cur->ws_mode : (socd_mode_t)data[3];
-            tn_set_socd_modes(ad_mode, ws_mode);
+            const socd_state_t *cur = tn_get_socd_state();
+            if (cur != NULL) {
+                socd_mode_t ad_mode = (data[2] == 0xFFU) ? cur->ad_mode : (socd_mode_t)data[2];
+                socd_mode_t ws_mode = (data[3] == 0xFFU) ? cur->ws_mode : (socd_mode_t)data[3];
+                tn_set_socd_modes(ad_mode, ws_mode);
+            }
             if (data[4] != 0xFFU) {
                 tn_set_debounce_mode(data[4]);
             }
             if (length >= 6 && data[5] != 0xFFU && data[5] != 0U) {
                 tn_set_debounce_ms(data[5]);
+            }
+            /* Zero-pad-safe optional bytes: 1 = false/off, 2 = true/on, 0 or 0xFF = unchanged */
+            if (length >= 7 && (data[6] == 1U || data[6] == 2U)) {
+                tn_set_trainer_strict(data[6] == 2U);
+            }
+            if (length >= 8 && (data[7] == 1U || data[7] == 2U)) {
+                tn_set_rain_enabled(data[7] == 2U);
             }
             data[2] = tn_get_socd_flags();
             data[3] = tn_get_debounce_mode();
@@ -189,6 +241,33 @@ bool rawhid_vendor_handle(uint8_t *data, uint8_t length) {
         case TN_CMD_SET_THEME: {
             tn_set_seascape_theme(data[2]);
             data[2] = (uint8_t)tn_get_seascape_theme();
+            return true;
+        }
+
+        case TN_CMD_GET_HEALTH: {
+            if (length < 29) {
+                return false;
+            }
+            tn_chatter_entry_t top[8];
+            uint16_t           total = tn_get_chatter_report(top, 8U);
+            put_u16_le(&data[2], total);
+            uint8_t count = 0U;
+            for (uint8_t i = 0; i < 8U; i++) {
+                if (top[i].count == 0U) {
+                    break;
+                }
+                data[5U + i * 3U]     = top[i].row;
+                data[5U + i * 3U + 1] = top[i].col;
+                data[5U + i * 3U + 2] = top[i].count;
+                count++;
+            }
+            data[4] = count;
+            return true;
+        }
+
+        case TN_CMD_RESET_HEALTH: {
+            tn_reset_chatter_stats();
+            data[2] = 1;
             return true;
         }
 

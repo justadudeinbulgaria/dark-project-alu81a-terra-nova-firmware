@@ -50,9 +50,7 @@ static uint8_t  last_mode_raw      = 0xFF;
 static uint32_t usb_unplug_counter = 0;
 
 tn_mode_switch_t terra_nova_read_mode_switch(void) {
-    setPinInputHigh(C15);
-    setPinInputHigh(C14);
-    waitInputPinDelay();
+    /* C14 & C15 are configured InputHigh once at init & wakeup; no blocking delay on every poll */
     bool bt_high  = readPin(C15);
     bool g24_high = readPin(C14);
     if (!bt_high && g24_high) {
@@ -138,6 +136,9 @@ static void tn_sync_mode_switch(bool force);
 
 void lpwr_wakeup_hook(void) {
     writePinHigh(B13);
+    setPinInputHigh(C14);
+    setPinInputHigh(C15);
+    waitInputPinDelay();
     tn_sync_mode_switch(true);
 }
 
@@ -192,6 +193,7 @@ void keyboard_post_init_kb(void) {
     setPinInputHigh(C9);
     setPinInputHigh(C14);
     setPinInputHigh(C15);
+    waitInputPinDelay();
 
     wireless_init();
     wls_startup_timer = sync_timer_read32();

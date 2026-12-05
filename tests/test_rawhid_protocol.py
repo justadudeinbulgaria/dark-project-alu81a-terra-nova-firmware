@@ -13,8 +13,10 @@ from terra_nova_ctl import (  # noqa: E402
     VENDOR_PREFIX,
     CS2GsiTracker,
     TerraNovaHID,
+    build_get_health_packet,
     build_get_status_packet,
     build_get_trainer_stats_packet,
+    build_reset_health_packet,
     build_reset_trainer_stats_packet,
     build_set_alert_packet,
     build_set_app_layer_packet,
@@ -22,6 +24,7 @@ from terra_nova_ctl import (  # noqa: E402
     build_set_tactical_packet,
     build_set_theme_packet,
     match_app_layer,
+    parse_health_reply,
     parse_status_reply,
     parse_trainer_stats_reply,
     theme_for_hour,
@@ -255,3 +258,48 @@ def test_cs2_gsi_tracker_extended_ammo_hp_flash():
     assert tracker.last_ammo_low is False
     assert tracker.last_hp_pct == 100
     assert tracker.last_flash_lvl == 0
+
+
+def test_v3_status_health_report_and_cs2_kit_kill_pulse():
+    # Status v3 bytes 21..25: safe_mode=1, wpm_live=92, wpm_peak=118, rain=1, strict=1
+    raw = bytes(
+        [
+            0xFC, 0x01,
+            0, 0, 0, 100, 1, 0, 0, 0, 0, 0, 0,
+            0xFF, 3,
+            1, 0, 0, 0, 1, 5,
+            1, 92, 118, 1, 1,
+        ]
+    ) + bytes(6)
+    st = parse_status_reply(raw)
+    assert st is not None
+    assert st.safe_mode is True
+    assert st.wpm_live == 92 and st.wpm_peak == 118
+    assert st.rain_enabled is True
+    assert st.trainer_strict is True
+
+    # Runtime flags with strict + rain
+    pf = build_set_runtime_flags_packet(trainer_strict=True, rain=True)
+    assert pf[:8] == bytes([0xFC, 0x04, 0xFF, 0xFF, 0xFF, 0xFF, 2, 2])
+
+    # Tactical packet with kit (bit 1) + kill_pulse (bit 2)
+    pt = build_set_tactical_packet(True, 1, 3, ammo_low=True, hp_pct=80, flash_lvl=0, has_defuse_kit=True, kill_pulse=True)
+    assert pt[:8] == bytes([0xFC, 0x05, 1, 1, 3, 0x07, 80, 0])
+
+    # Switch health report decode
+    assert build_get_health_packet()[:2] == bytes([0xFC, 0x09])
+    assert build_reset_health_packet()[:2] == bytes([0xFC, 0x0A])
+    hraw = bytes([0xFC, 0x09]) + struct.pack("<HB", 5, 2) + bytes([2, 2, 3, 5, 3, 2]) + bytes(21)
+    rep = parse_health_reply(hraw)
+    assert rep is not None
+    assert rep.total_chatter == 5
+    assert rep.top_keys == [(2, 2, 3), (5, 3, 2)]
+
+    # CS2 GSI tracker defusekit & round_kills increment
+    tr = CS2GsiTracker()
+    tr.update({"player": {"state": {"health": 100, "defusekit": True, "round_kills": 0}}}, now=1.0)
+    assert tr.last_defuse_kit is True
+    assert tr.consume_kill_pulse() is False
+    tr.update({"player": {"state": {"health": 100, "defusekit": True, "round_kills": 1}}}, now=2.0)
+    assert tr.consume_kill_pulse() is True
+    assert tr.consume_kill_pulse() is False

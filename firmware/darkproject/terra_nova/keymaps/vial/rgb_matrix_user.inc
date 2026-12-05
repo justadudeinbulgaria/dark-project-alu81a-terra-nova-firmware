@@ -30,10 +30,35 @@ RGB_MATRIX_EFFECT(KANAGAWA_TACTICAL)
 
 void kanagawa_init_seascape_ram(tn_seascape_ram_t *sea) {
     memset(sea, 0, sizeof(*sea));
-    sea->clouds[0] = (sea_cloud_t){ 540,  0,  230, 2 };
-    sea->clouds[1] = (sea_cloud_t){ 1500, 10, 260, 3 };
-    sea->clouds[2] = (sea_cloud_t){ 2300, 0,  200, 2 };
-    sea->sea_timer = timer_read32();
+    sea->clouds[0]     = (sea_cloud_t){ 540,  0,  230, 2 };
+    sea->clouds[1]     = (sea_cloud_t){ 1500, 10, 260, 3 };
+    sea->clouds[2]     = (sea_cloud_t){ 2300, 0,  200, 2 };
+    sea->sea_timer     = timer_read32();
+    sea->wpm_bucket_ts = sync_timer_read32();
+    sea->rain_prng     = 0x5AU;
+}
+
+static inline void sea_recompute_wpm(tn_seascape_ram_t *sea) {
+    uint16_t sum = 0U;
+    for (uint8_t i = 0; i < SEA_WPM_BUCKETS; i++) {
+        sum += sea->wpm_buckets[i];
+    }
+    /* 6-second rolling window -> WPM = (chars / 5) * (60 / 6) = chars * 2 */
+    uint16_t wpm = (uint16_t)(sum * 2U);
+    if (wpm > 250U) wpm = 250U;
+    sea->wpm_live = (uint8_t)wpm;
+    if (sea->wpm_live > sea->wpm_peak) {
+        sea->wpm_peak = sea->wpm_live;
+    }
+}
+
+void kanagawa_wpm_tick(tn_seascape_ram_t *sea, uint32_t now) {
+    if (now - sea->wpm_bucket_ts >= 1000U) {
+        sea->wpm_bucket_ts = now;
+        sea->wpm_head      = (uint8_t)((sea->wpm_head + 1U) % SEA_WPM_BUCKETS);
+        sea->wpm_buckets[sea->wpm_head] = 0U;
+        sea_recompute_wpm(sea);
+    }
 }
 
 static void sea_spawn_wave(tn_seascape_ram_t *sea, int16_t start_x_q4, int16_t vel_q4, int16_t amp_q4,
@@ -85,6 +110,12 @@ void kanagawa_inject_ripple(uint8_t row, uint8_t col, bool big_wave) {
 
     tn_seascape_ram_t *sea = &g_tn_mode_ram.sea;
     uint32_t           now = timer_read32();
+
+    /* Track rolling live WPM directly inside Seascape RAM (0 B in Game Mode) */
+    if (sea->wpm_buckets[sea->wpm_head] < 255U) {
+        sea->wpm_buckets[sea->wpm_head]++;
+    }
+    sea_recompute_wpm(sea);
 
     uint8_t px      = 20U;
     uint8_t py      = (uint8_t)(row * 10U);
@@ -186,6 +217,31 @@ static void step_seascape_physics(tn_seascape_ram_t *sea) {
             sea->waves[i].active = false;
         }
     }
+
+    /* Gentle Rain physics (when Fn + R enabled): falling droplets spawn tiny water splashes */
+    if (tn_is_rain_enabled()) {
+        for (uint8_t i = 0; i < SEA_MAX_RAIN; i++) {
+            if (!sea->rain[i].active) {
+                sea->rain_prng = (uint8_t)(sea->rain_prng * 73U + 29U + (uint8_t)(i * 17U));
+                if ((sea->rain_prng & 0x0FU) == 0U) {
+                    sea->rain[i].px     = (uint8_t)(12U + (sea->rain_prng % 136U));
+                    sea->rain[i].y_q4   = -16;
+                    sea->rain[i].speed  = (uint8_t)(22U + (sea->rain_prng & 0x07U));
+                    sea->rain[i].active = true;
+                }
+            } else {
+                sea->rain[i].y_q4 = (int16_t)(sea->rain[i].y_q4 + (int16_t)(sea->rain[i].speed * mult));
+                if (sea->rain[i].y_q4 >= SEA_BASE_WATER_Q4) {
+                    sea_spawn_splash(sea, sea->rain[i].px, (uint8_t)(SEA_BASE_WATER_Q4 >> 4), 115U);
+                    sea->rain[i].active = false;
+                }
+            }
+        }
+    } else {
+        for (uint8_t i = 0; i < SEA_MAX_RAIN; i++) {
+            sea->rain[i].active = false;
+        }
+    }
 }
 
 /* 3-theme sky renderer (Sunset / Moonlit Midnight + Stars / Sakura Dawn) + 3 discrete parallax clouds */
@@ -212,6 +268,19 @@ static inline void eval_sky_rgb(const tn_seascape_ram_t *sea, tn_seascape_theme_
                 sr = tn_lerp_u8(sr, 230U, st);
                 sg = tn_lerp_u8(sg, 238U, st);
                 sb = tn_lerp_u8(sb, 255U, st);
+            }
+        }
+
+        /* Subtle Aurora Borealis shimmer across upper night sky when calm */
+        if (py <= 12U && px >= 30U && sea->typing_energy < 500U) {
+            uint8_t aw1 = sin8((uint8_t)((px * 2U) + sea->sun_phase));
+            uint8_t aw2 = sin8((uint8_t)((px * 3U) - (uint8_t)(sea->sun_phase >> 1) + 64U));
+            uint16_t aur = (uint16_t)aw1 * (uint16_t)aw2;
+            if (aur > 28000U) {
+                uint8_t at = (uint8_t)(((aur - 28000U) * 110U) / 37535U);
+                sr = tn_lerp_u8(sr, 20U,  at);
+                sg = tn_lerp_u8(sg, 195U, at);
+                sb = tn_lerp_u8(sb, 155U, at);
             }
         }
     } else if (theme == TN_THEME_DAWN) {
@@ -466,6 +535,21 @@ static inline void render_seascape_led(const tn_seascape_ram_t *sea, tn_seascape
         }
     }
 
+    /* Gentle Rain droplet shimmer in sky (only when Fn + R rain is ON) */
+    if (in_sky && tn_is_rain_enabled()) {
+        for (uint8_t i = 0; i < SEA_MAX_RAIN; i++) {
+            if (!sea->rain[i].active) continue;
+            int16_t dx = (int16_t)px - (int16_t)sea->rain[i].px;
+            int16_t dy = (int16_t)py_q4 - sea->rain[i].y_q4;
+            if (dx >= -6 && dx <= 6 && dy >= -96 && dy <= 96) {
+                out_r = tn_lerp_u8(out_r, 165U, 155U);
+                out_g = tn_lerp_u8(out_g, 225U, 155U);
+                out_b = tn_lerp_u8(out_b, 255U, 155U);
+                break;
+            }
+        }
+    }
+
     *r = (uint8_t)(((uint16_t)out_r * brightness) >> 8);
     *g = (uint8_t)(((uint16_t)out_g * brightness) >> 8);
     *b = (uint8_t)(((uint16_t)out_b * brightness) >> 8);
@@ -497,8 +581,10 @@ static inline void get_cs_tactical_color(const tn_game_ram_t *game, uint8_t row,
             }
         } else if (col >= 1 && col <= 12 && vis_c4_leds_lit > 0) {
             if (col <= vis_c4_leds_lit) {
-                if (vis_c4_leds_lit <= 3) {
-                    cr = 255; cg = 30; cb = 30; /* <10s No-kit danger red */
+                /* Split C4 warning threshold: <=2 LEDs (~5s) with defuse kit, <=3 LEDs (~10s) without kit */
+                uint8_t danger_leds = gsi->has_defuse_kit ? 2U : 3U;
+                if (vis_c4_leds_lit <= danger_leds) {
+                    cr = 255; cg = 30; cb = 30; /* Danger red */
                 } else {
                     cr = 230; cg = 145; cb = 56; /* Planted warm amber */
                 }
@@ -652,6 +738,22 @@ static inline void get_cs_tactical_color(const tn_game_ram_t *game, uint8_t row,
         cb = tn_lerp_u8(cb, 255U, ft);
     }
 
+    /* Live CS2 Kill Confirmation 400 ms emerald edge highlight on outer columns */
+    if (gsi->kill_pulse_on) {
+        uint32_t kdt = sync_timer_elapsed32(gsi->kill_pulse_ts);
+        if (kdt < 400U) {
+            bool right_edge = (row == 0 && col == 13) || (row == 1 && col == 14) ||
+                              (row == 2 && col == 14) || (row == 3 && col == 13) ||
+                              (row == 4 && col == 13);
+            if (col == 0 || right_edge) {
+                uint8_t kt = (uint8_t)(((400U - kdt) * 200U) / 400U);
+                cr = tn_lerp_u8(cr, 20U,  kt);
+                cg = tn_lerp_u8(cg, 255U, kt);
+                cb = tn_lerp_u8(cb, 120U, kt);
+            }
+        }
+    }
+
     *r = (uint8_t)(((uint16_t)cr * scale) >> 8);
     *g = (uint8_t)(((uint16_t)cg * scale) >> 8);
     *b = (uint8_t)(((uint16_t)cb * scale) >> 8);
@@ -675,8 +777,15 @@ static bool KANAGAWA_TACTICAL(effect_params_t *params) {
         step_seascape_physics(&g_tn_mode_ram.sea);
     }
 
-    uint8_t             idle_b = show_game_idle ? sin8((uint8_t)(sync_timer_read32() >> 5)) : 0U;
-    tn_seascape_theme_t theme  = tn_get_seascape_theme();
+    uint8_t             idle_b     = show_game_idle ? sin8((uint8_t)(sync_timer_read32() >> 5)) : 0U;
+    tn_seascape_theme_t theme      = tn_get_seascape_theme();
+    tn_seascape_theme_t prev_theme = theme;
+    uint8_t             xf_alpha   = tn_get_xfade_alpha(&prev_theme);
+    bool                theme_xf   = (xf_alpha < 255U && prev_theme != theme && g_tn_ram_owner == TN_RAM_SEASCAPE);
+    if (xf_alpha < 255U && !theme_xf) {
+        /* Smooth 350 ms ramp-in when switching Standard <-> Game Mode */
+        brightness = (uint8_t)(((uint16_t)brightness * (uint16_t)(64U + ((xf_alpha * 191U) >> 8))) >> 8);
+    }
 
     for (uint8_t r = 0; r < MATRIX_ROWS; r++) {
         for (uint8_t c = 0; c < MATRIX_COLS; c++) {
@@ -712,6 +821,13 @@ static bool KANAGAWA_TACTICAL(effect_params_t *params) {
                 }
             } else if (g_tn_ram_owner == TN_RAM_SEASCAPE) {
                 render_seascape_led(&g_tn_mode_ram.sea, theme, r, c, led_idx, brightness, &out_r, &out_g, &out_b);
+                if (theme_xf) {
+                    uint8_t pr = 0, pg = 0, pb = 0;
+                    render_seascape_led(&g_tn_mode_ram.sea, prev_theme, r, c, led_idx, brightness, &pr, &pg, &pb);
+                    out_r = tn_lerp_u8(pr, out_r, xf_alpha);
+                    out_g = tn_lerp_u8(pg, out_g, xf_alpha);
+                    out_b = tn_lerp_u8(pb, out_b, xf_alpha);
+                }
             }
 
             rgb_matrix_set_color(led_idx, out_r, out_g, out_b);

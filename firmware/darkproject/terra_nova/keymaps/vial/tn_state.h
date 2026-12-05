@@ -39,6 +39,9 @@ enum tn_keycodes {
     CS_TRAINER_TOG,
     TN_THEME_NEXT,
     TN_DEB_MS,
+    TN_SAFE_MODE,
+    TN_WPM_BAR,
+    TN_RAIN_TOG,
 };
 
 /* Debounce runtime modes (RAM-only) */
@@ -61,6 +64,8 @@ typedef enum {
 #define SEA_MAX_WAVES    8U
 #define SEA_MAX_SPLASHES 8U
 #define SEA_NUM_CLOUDS   3U
+#define SEA_MAX_RAIN     6U
+#define SEA_WPM_BUCKETS  6U
 
 typedef struct {
     int16_t  pos_q4;
@@ -86,28 +91,53 @@ typedef struct {
 } sea_cloud_t;
 
 typedef struct {
+    uint8_t px;
+    int16_t y_q4;
+    uint8_t speed;
+    bool    active;
+} sea_rain_t;
+
+typedef struct {
     sea_wave_t   waves[SEA_MAX_WAVES];
     sea_splash_t splashes[SEA_MAX_SPLASHES];
     sea_cloud_t  clouds[SEA_NUM_CLOUDS];
+    sea_rain_t   rain[SEA_MAX_RAIN];
     uint32_t     sea_timer;
     uint32_t     big_wave_ts;
+    uint32_t     wpm_bucket_ts;
     uint16_t     typing_energy;
     uint16_t     splash_col_mask; /* 16-bit column occupancy bitmask for O(1) splash rejection */
+    uint8_t      wpm_buckets[SEA_WPM_BUCKETS];
+    uint8_t      wpm_head;
+    uint8_t      wpm_live;
+    uint8_t      wpm_peak;
     uint8_t      cloud_div;
     uint8_t      swell_phase;
     uint8_t      chop_phase;
     uint8_t      sun_phase;
     uint8_t      splash_cursor;
+    uint8_t      rain_prng;
 } tn_seascape_ram_t;
 
 typedef struct {
-    uint8_t hp_pct;    /* 0 = unused, 1..100 live CS2 HP */
-    uint8_t flash_lvl; /* 0..255 live CS2 flashbang intensity */
-    bool    ammo_low;  /* True when active mag < 25% */
+    uint8_t  hp_pct;         /* 0 = unused, 1..100 live CS2 HP */
+    uint8_t  flash_lvl;      /* 0..255 live CS2 flashbang intensity */
+    bool     ammo_low;       /* True when active mag < 25% */
+    bool     has_defuse_kit; /* True when CT player holds a defuse kit (5s danger threshold) */
+    bool     kill_pulse_on;  /* Transient 400ms emerald kill confirmation edge flash */
+    uint32_t kill_pulse_ts;
 } tn_cs2_gsi_ext_t;
 
 typedef struct {
+    uint8_t row;
+    uint8_t col;
+    uint8_t count;
+} tn_chatter_entry_t;
+
+typedef struct {
     mt_state_t       mt;
+    socd_state_t     socd;
+    gui_lock_state_t gui_lock;
     tn_cs2_gsi_ext_t gsi;
 } tn_game_ram_t;
 
@@ -141,14 +171,25 @@ extern uint8_t vis_active_slot;      /* Live CS2 weapon slot (1..5) */
 /* Defined inside rgb_matrix_user.inc when RGB_MATRIX_CUSTOM_USER is enabled */
 void kanagawa_inject_ripple(uint8_t row, uint8_t col, bool big_wave);
 void kanagawa_init_seascape_ram(tn_seascape_ram_t *sea);
+void kanagawa_wpm_tick(tn_seascape_ram_t *sea, uint32_t now);
 
 /* Runtime getters/setters in RAM for rgb_shaders.c, rawhid_vendor.c, and custom_debounce.c */
 bool                tn_is_gaming_mode(void);
 bool                tn_is_bat_bar_active(void);
+bool                tn_is_wpm_bar_active(void);
 bool                tn_is_rgb_user_off(void);
 bool                tn_is_boot_holding(void);
 bool                tn_is_eeclr_holding(void);
 bool                tn_is_macro_recording(void);
+bool                tn_is_safe_mode(void);
+bool                tn_get_safe_pulse(bool *locked_out);
+bool                tn_is_rain_enabled(void);
+void                tn_set_rain_enabled(bool on);
+bool                tn_is_trainer_strict(void);
+void                tn_set_trainer_strict(bool strict);
+bool                tn_get_charge_done_pulse(void);
+uint8_t             tn_get_xfade_alpha(tn_seascape_theme_t *prev_theme_out);
+void                tn_get_wpm_stats(uint8_t *live_out, uint8_t *peak_out);
 bool                tn_is_eco_battery(void);
 uint8_t             tn_get_effective_brightness(void);
 uint8_t             tn_get_socd_flags(void);
@@ -158,6 +199,8 @@ uint8_t             tn_get_debounce_mode(void);
 void                tn_set_debounce_mode(uint8_t mode);
 uint8_t             tn_get_debounce_ms(void);
 void                tn_set_debounce_ms(uint8_t ms);
+uint16_t            tn_get_chatter_report(tn_chatter_entry_t *top_out, uint8_t max_entries);
+void                tn_reset_chatter_stats(void);
 void                tn_set_app_layer(uint8_t layer);
 uint8_t             tn_get_app_layer(void);
 void                tn_set_tactical_state(bool game_active, uint8_t active_slot, uint8_t c4_leds);
