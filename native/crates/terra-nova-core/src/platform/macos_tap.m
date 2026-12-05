@@ -13,6 +13,7 @@
 #import <CoreAudio/CATapDescription.h>
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <AudioToolbox/AudioToolbox.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -93,13 +94,14 @@ bool tn_macos_get_frontmost_app(char *buf, size_t len) {
 }
 
 typedef struct {
-    AudioObjectID      tap_id;
-    AudioDeviceID      agg_id;
+    AudioObjectID       tap_id;
+    AudioDeviceID       agg_id;
     AudioDeviceIOProcID io_proc;
-    uint32_t           sample_rate;
-    tn_audio_cb_t      cb;
-    void              *ctx;
-    dispatch_queue_t   queue;
+    uint32_t            sample_rate;
+    tn_audio_cb_t       cb;
+    void               *ctx;
+    dispatch_queue_t    queue;
+    _Atomic bool        stopped;
 } tn_macos_tap_t;
 
 void *tn_macos_tap_start(tn_audio_cb_t cb, void *ctx, char *err_buf, size_t err_len) {
@@ -177,6 +179,7 @@ void *tn_macos_tap_start(tn_audio_cb_t cb, void *ctx, char *err_buf, size_t err_
             h->sample_rate = (uint32_t)(sr > 8000.0 ? sr : 48000.0);
             h->cb = cb;
             h->ctx = ctx;
+            atomic_init(&h->stopped, false);
             h->queue = dispatch_queue_create("io.terranova.audiotap", DISPATCH_QUEUE_SERIAL);
 
             st = AudioDeviceCreateIOProcIDWithBlock(&h->io_proc, agg_id, h->queue,
@@ -186,6 +189,7 @@ void *tn_macos_tap_start(tn_audio_cb_t cb, void *ctx, char *err_buf, size_t err_
                   AudioBufferList *outOutputData,
                   const AudioTimeStamp *inOutputTime) {
                     (void)inNow; (void)inInputTime; (void)outOutputData; (void)inOutputTime;
+                    if (atomic_load(&h->stopped)) return;
                     if (!inInputData || inInputData->mNumberBuffers == 0) return;
                     const AudioBuffer *buf0 = &inInputData->mBuffers[0];
                     if (!buf0->mData || buf0->mDataByteSize < sizeof(float)) return;
@@ -212,6 +216,7 @@ void *tn_macos_tap_start(tn_audio_cb_t cb, void *ctx, char *err_buf, size_t err_
             if (st != noErr) {
                 AudioHardwareDestroyAggregateDevice(agg_id);
                 AudioHardwareDestroyProcessTap(tap_id);
+                h->queue = nil;
                 free(h);
                 if (err_buf && err_len > 0) snprintf(err_buf, err_len, "AudioDeviceCreateIOProcIDWithBlock failed (%d)", (int)st);
                 return NULL;
@@ -222,6 +227,7 @@ void *tn_macos_tap_start(tn_audio_cb_t cb, void *ctx, char *err_buf, size_t err_
                 AudioDeviceDestroyIOProcID(agg_id, h->io_proc);
                 AudioHardwareDestroyAggregateDevice(agg_id);
                 AudioHardwareDestroyProcessTap(tap_id);
+                h->queue = nil;
                 free(h);
                 if (err_buf && err_len > 0) snprintf(err_buf, err_len, "AudioDeviceStart failed (%d)", (int)st);
                 return NULL;
@@ -239,9 +245,14 @@ void *tn_macos_tap_start(tn_audio_cb_t cb, void *ctx, char *err_buf, size_t err_
 void tn_macos_tap_stop(void *handle) {
     if (!handle) return;
     tn_macos_tap_t *h = (tn_macos_tap_t *)handle;
+    atomic_store(&h->stopped, true);
     if (h->io_proc) {
         AudioDeviceStop(h->agg_id, h->io_proc);
         AudioDeviceDestroyIOProcID(h->agg_id, h->io_proc);
+    }
+    if (h->queue) {
+        /* Drain any in-flight/queued IOProc block before freeing h or Rust ctx_ptr */
+        dispatch_sync(h->queue, ^{});
     }
     if (h->agg_id != kAudioObjectUnknown) {
         AudioHardwareDestroyAggregateDevice(h->agg_id);

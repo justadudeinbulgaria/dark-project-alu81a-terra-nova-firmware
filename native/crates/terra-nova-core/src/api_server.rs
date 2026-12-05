@@ -447,7 +447,7 @@ fn handle_route(
                 let g = val.get("g").and_then(|v| v.as_u64()).unwrap_or(220).min(255) as u8;
                 let b = val.get("b").and_then(|v| v.as_u64()).unwrap_or(255).min(255) as u8;
                 let dur = if let Some(ms) = val.get("duration_ms").and_then(|v| v.as_u64()) {
-                    ((ms + 50) / 100).min(250) as u8
+                    ((ms.min(25_000) + 50) / 100).min(250) as u8
                 } else {
                     val.get("dur_100ms").and_then(|v| v.as_u64()).unwrap_or(15).min(250) as u8
                 };
@@ -502,7 +502,7 @@ fn handle_route(
                 let dur_100ms = if style == OsdStyle::Clear || dur_ms == 0 {
                     0
                 } else {
-                    ((dur_ms + 50) / 100).clamp(1, 250) as u8
+                    ((dur_ms.min(25_000) + 50) / 100).clamp(1, 250) as u8
                 };
                 let trough = val.get("trough").and_then(|v| v.as_bool()).unwrap_or(true);
                 let fade = val.get("fade").and_then(|v| v.as_bool()).unwrap_or(true);
@@ -625,6 +625,7 @@ fn handle_route(
 
         (&Method::Post, "/api/v1/dfu/resume") => {
             hid.resume_from_dfu();
+            viz.set_dormant(false);
             (200, json!({ "ok": true, "dfu_paused": false }))
         }
 

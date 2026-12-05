@@ -8,8 +8,8 @@
       "date": "2026-12-05",
       "latest": true,
       "path": "firmware/releases/v1.2.0/darkproject_terra_nova_vial.bin",
-      "size": 71224,
-      "sha256": "6dc945a091b3f5e423dbbfd366de6273979ee70e20b149ba30bd8b4d1f03c90c",
+      "size": 71232,
+      "sha256": "bc8e80eb048fcda7d043658d3a2675e2e12f48ea16a664106648f163cc0c9a3e",
       "notes": "RAM-only Standard/Game Mode Hardware OSD Bar (0xFC 0x0D: smooth fractional 1-0 volume/mute bar, F1-F12 VU/CPU/C4 meters, outer-edge kill/media/API flashes; +16 B SRAM, Safe Mode protected) + Native Rust macOS/Windows/Linux Apps & Installers."
     },
     {

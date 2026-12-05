@@ -963,6 +963,7 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
                     vis_c4_leds_lit          = 0;
                     vis_active_slot          = 0;
                     rawhid_clear_alert();
+                    rawhid_clear_osd();
                     tn_set_app_layer(0xFFU);
                     tn_refresh_game_active_flag();
                 }

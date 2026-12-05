@@ -236,6 +236,25 @@ fn local_api_routes_auth_validation_dfu_pause_and_dormant_503() {
         .send_json(json!({ "theme": "night" }));
     assert_eq!(r_503.unwrap_err().into_response().unwrap().status(), 503);
 
+    // 7. Reconnect and verify u64::MAX duration_ms clamps cleanly without overflow panic (Important #1)
+    present.store(true, Ordering::SeqCst);
+    for _ in 0..30 {
+        if hid.connection_state() == ConnectionState::Active {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let r_max_alert = ureq::post(&format!("{base}/api/v1/alert"))
+        .set("Authorization", &auth)
+        .send_json(json!({ "r": 255, "g": 0, "b": 0, "duration_ms": u64::MAX }))
+        .unwrap();
+    assert_eq!(r_max_alert.status(), 200);
+    let r_max_osd = ureq::post(&format!("{base}/api/v1/osd"))
+        .set("Authorization", &auth)
+        .send_json(json!({ "style": "bar", "row": "numbers", "level": 50, "rgb": [56, 189, 248], "duration_ms": u64::MAX }))
+        .unwrap();
+    assert_eq!(r_max_osd.status(), 200);
+
     srv.shutdown();
     viz.shutdown();
     hid.shutdown();

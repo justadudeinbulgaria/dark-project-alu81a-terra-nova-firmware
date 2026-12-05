@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Lightweight loopback HTTP client for `--ui` and `--send` CLI macro invocations.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -79,7 +80,7 @@ pub fn parse_send_command(input: &str) -> Result<SendAction, String> {
                 r,
                 g,
                 b,
-                duration_ms: d * 100,
+                duration_ms: d.min(250) * 100,
             })
         }
         "osd" if parts.len() >= 3 => {
@@ -89,7 +90,8 @@ pub fn parse_send_command(input: &str) -> Result<SendAction, String> {
                 let d100 = parts
                     .get(3)
                     .and_then(|s| s.trim().parse::<u32>().ok())
-                    .unwrap_or(6);
+                    .unwrap_or(6)
+                    .min(250);
                 return Ok(SendAction::Osd {
                     style,
                     row: "edges".into(),
@@ -111,7 +113,8 @@ pub fn parse_send_command(input: &str) -> Result<SendAction, String> {
             let d100 = parts
                 .get(5)
                 .and_then(|s| s.trim().parse::<u32>().ok())
-                .unwrap_or(15);
+                .unwrap_or(15)
+                .min(250);
             Ok(SendAction::Osd {
                 style,
                 row,
@@ -144,7 +147,7 @@ pub struct DaemonInfoPayload {
 #[derive(Clone)]
 pub struct DaemonIpcClient {
     base_url: String,
-    token: String,
+    token: Arc<Mutex<String>>,
     agent: ureq::Agent,
 }
 
@@ -159,16 +162,27 @@ impl DaemonIpcClient {
             .build();
         Self {
             base_url: format!("http://127.0.0.1:{port}"),
-            token,
+            token: Arc::new(Mutex::new(token)),
             agent,
         }
     }
 
+    pub fn set_token(&self, new_token: String) {
+        if let Ok(mut g) = self.token.lock() {
+            *g = new_token;
+        }
+    }
+
+    pub fn current_token(&self) -> String {
+        self.token.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
     pub fn get_json(&self, path: &str) -> Result<Value, String> {
+        let tok = self.current_token();
         let req = self
             .agent
             .get(&format!("{}{}", self.base_url, path))
-            .set("Authorization", &format!("Bearer {}", self.token));
+            .set("Authorization", &format!("Bearer {tok}"));
         req.call()
             .map_err(|e| e.to_string())?
             .into_json::<Value>()
@@ -176,10 +190,11 @@ impl DaemonIpcClient {
     }
 
     pub fn post_json(&self, path: &str, body: Value) -> Result<Value, String> {
+        let tok = self.current_token();
         let req = self
             .agent
             .post(&format!("{}{}", self.base_url, path))
-            .set("Authorization", &format!("Bearer {}", self.token));
+            .set("Authorization", &format!("Bearer {tok}"));
         req.send_json(body)
             .map_err(|e| e.to_string())?
             .into_json::<Value>()
@@ -223,7 +238,10 @@ impl DaemonIpcClient {
     pub fn save_config(&self, cfg: &AppConfig) -> Result<AppConfig, String> {
         let val = serde_json::to_value(cfg).map_err(|e| e.to_string())?;
         let v = self.post_json("/api/v1/config", val)?;
-        serde_json::from_value(v["config"].clone()).map_err(|e| e.to_string())
+        let saved: AppConfig = serde_json::from_value(v["config"].clone()).map_err(|e| e.to_string())?;
+        // Sync updated Bearer token across all cloned IPC handles (e.g. tn-ui-poll & DFU handoff)
+        self.set_token(saved.api_token.clone());
+        Ok(saved)
     }
 
     pub fn get_logs(&self) -> Result<Vec<ApiLogEntry>, String> {

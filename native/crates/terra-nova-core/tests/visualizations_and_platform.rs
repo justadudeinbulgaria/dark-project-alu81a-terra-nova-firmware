@@ -11,7 +11,7 @@ use terra_nova_core::hid_actor::{HidActorConfig, HidHandle, HidTransport};
 use terra_nova_core::platform::{get_system_volume, list_audio_sources};
 use terra_nova_core::protocol::*;
 use terra_nova_core::visualizations::audio_fft::FftAnalyzer;
-use terra_nova_core::visualizations::{VisualizationArbiter, VisualizationEngine, VizPriority};
+use terra_nova_core::visualizations::{AudioRetryBackoff, VisualizationArbiter, VisualizationEngine, VizPriority};
 
 #[test]
 fn arbiter_enforces_priority_preemption_and_expiry() {
@@ -158,4 +158,20 @@ fn platform_audio_sources_and_volume_smoke() {
     let sources = list_audio_sources();
     assert!(sources.iter().any(|s| s.id == "system_loopback"));
     let _vol = get_system_volume();
+}
+
+#[test]
+fn audio_retry_backoff_prevents_tight_spin() {
+    let mut gate = AudioRetryBackoff::new(Duration::from_millis(80));
+    assert!(gate.should_attempt("system_loopback"));
+    gate.record_failure("system_loopback");
+    // Same source immediately after failure must NOT retry in tight 75ms loop
+    assert!(!gate.should_attempt("system_loopback"));
+    // Switching to a different source immediately allows attempt
+    assert!(gate.should_attempt("input:BlackHole 2ch"));
+    gate.record_failure("input:BlackHole 2ch");
+    assert!(!gate.should_attempt("input:BlackHole 2ch"));
+    // Reset (toggling audio off->on) clears backoff immediately
+    gate.reset();
+    assert!(gate.should_attempt("input:BlackHole 2ch"));
 }

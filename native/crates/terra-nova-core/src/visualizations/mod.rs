@@ -85,6 +85,41 @@ impl Default for VisualizationArbiter {
     }
 }
 
+/// Prevents tight 75 ms retry spinning when an OS audio device fails to open (e.g. declined macOS TCC).
+#[derive(Debug)]
+pub struct AudioRetryBackoff {
+    cooldown: Duration,
+    failed_source: Option<String>,
+    failed_at: Option<Instant>,
+}
+
+impl AudioRetryBackoff {
+    pub fn new(cooldown: Duration) -> Self {
+        Self {
+            cooldown,
+            failed_source: None,
+            failed_at: None,
+        }
+    }
+
+    pub fn should_attempt(&self, source_id: &str) -> bool {
+        match (&self.failed_source, self.failed_at) {
+            (Some(prev), Some(at)) if prev == source_id => at.elapsed() >= self.cooldown,
+            _ => true,
+        }
+    }
+
+    pub fn record_failure(&mut self, source_id: &str) {
+        self.failed_source = Some(source_id.to_string());
+        self.failed_at = Some(Instant::now());
+    }
+
+    pub fn reset(&mut self) {
+        self.failed_source = None;
+        self.failed_at = None;
+    }
+}
+
 struct SharedViz {
     hid: HidHandle,
     cfg: Mutex<AppConfig>,
@@ -224,6 +259,7 @@ fn viz_worker_loop(shared: Arc<SharedViz>) {
 
     let mut audio_guard: Option<AudioCaptureGuard> = None;
     let mut active_audio_source = String::new();
+    let mut audio_backoff = AudioRetryBackoff::new(Duration::from_secs(5));
 
     let mut last_vol_poll = Instant::now() - Duration::from_secs(10);
     let mut last_app_poll = Instant::now() - Duration::from_secs(10);
@@ -260,6 +296,7 @@ fn viz_worker_loop(shared: Arc<SharedViz>) {
             if audio_guard.take().is_some() {
                 active_audio_source.clear();
             }
+            audio_backoff.reset();
             if let Ok(mut f) = shared.fft_snap.lock() {
                 f.active = false;
                 f.energy = 0;
@@ -272,7 +309,9 @@ fn viz_worker_loop(shared: Arc<SharedViz>) {
                     "Idle".into()
                 };
             }
-        } else if audio_guard.is_none() || active_audio_source != cfg.audio_source_id {
+        } else if (audio_guard.is_none() || active_audio_source != cfg.audio_source_id)
+            && audio_backoff.should_attempt(&cfg.audio_source_id)
+        {
             audio_guard = None;
             active_audio_source = cfg.audio_source_id.clone();
             let sc = shared.clone();
@@ -405,8 +444,10 @@ fn viz_worker_loop(shared: Arc<SharedViz>) {
             match start_system_audio_capture(&cfg.audio_source_id, cb) {
                 Ok(guard) => {
                     audio_guard = Some(guard);
+                    audio_backoff.reset();
                 }
                 Err(err) => {
+                    audio_backoff.record_failure(&cfg.audio_source_id);
                     if let Ok(mut f) = shared.fft_snap.lock() {
                         f.active = false;
                         f.status_note = err;

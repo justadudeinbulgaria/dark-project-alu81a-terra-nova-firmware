@@ -1146,9 +1146,27 @@ def launch_gui(auto_close_ms: Optional[int] = None, headless_smoke: bool = False
             btn_send_al = QtWidgets.QPushButton("Send Alert")
             btn_send_al.setObjectName("AccentBtn")
             btn_send_al.clicked.connect(self._send_alert)
+            btn_osd_test = QtWidgets.QPushButton("Test OSD Bar (0x0D)")
+            btn_osd_test.clicked.connect(
+                lambda: self._run_hid(
+                    "OSD Bar (65%)",
+                    lambda: self._client.set_osd_bar(
+                        "bar", "numbers", 65, self.sp_r.value(), self.sp_g.value(), self.sp_b.value(), self.sp_dur.value()
+                    ),
+                )
+            )
             btn_clr_al = QtWidgets.QPushButton("Clear")
-            btn_clr_al.clicked.connect(lambda: self._run_hid("Clear Alert", lambda: self._client.set_alert(0, 0, 0, 0)))
+            btn_clr_al.clicked.connect(
+                lambda: self._run_hid(
+                    "Clear Alert/OSD",
+                    lambda: bool(
+                        self._client.set_alert(0, 0, 0, 0)
+                        and self._client.set_osd_bar("clear", "numbers", 0, 0, 0, 0, 0)
+                    ),
+                )
+            )
             r_ctrl.addWidget(btn_send_al)
+            r_ctrl.addWidget(btn_osd_test)
             r_ctrl.addWidget(btn_clr_al)
             r_ctrl.addStretch(1)
             l_al.addLayout(r_ctrl)

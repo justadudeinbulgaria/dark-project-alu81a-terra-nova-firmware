@@ -56,6 +56,9 @@ jobs:
         env:
           RAW_VER: ${{ github.ref_type == 'tag' && format('{0}', github.ref_name) || '1.2.0' }}
         run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y
+          }
           $ver = $env:RAW_VER -replace '^v', ''
           .\native\packaging\windows\package_windows.ps1 -Version $ver
       - uses: actions/upload-artifact@v4
@@ -111,4 +114,5 @@ jobs:
           cd release-assets
           sha256sum * > NATIVE_SHA256SUMS.txt
           cat NATIVE_SHA256SUMS.txt
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes
           gh release upload "$TAG" * --clobber
