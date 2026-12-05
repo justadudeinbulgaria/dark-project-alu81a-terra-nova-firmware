@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+pub mod api_server;
 pub mod config;
 pub mod dfu;
+pub mod games;
 pub mod hid_actor;
 pub mod manifest;
 pub mod platform;

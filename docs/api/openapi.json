@@ -1,0 +1,75 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Terra Nova Local Control API",
+    "version": "1.2.0",
+    "description": "Loopback-only (127.0.0.1:27182) REST + Server-Sent Events API for Dark Project ALU81A Terra Nova (V1, WB32FQ95). All hardware writes are RAM-only (zero EEPROM wear) and enforce Hardware Safe Mode (Fn + S) and Standard-Mode SOCD lock."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:27182",
+      "description": "Local loopback Terra Nova daemon"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/api/v1/info": {
+      "get": { "summary": "Daemon info, dormant/connected status, OS audio sources" }
+    },
+    "/api/v1/status": {
+      "get": { "summary": "Live keyboard RawHID v3 telemetry (battery, mode, SOCD, debounce, theme, WPM, Safe Mode, dormant)" }
+    },
+    "/api/v1/health": {
+      "get": { "summary": "Per-key mechanical chatter health report (0xFC 0x09)" }
+    },
+    "/api/v1/trainer": {
+      "get": { "summary": "CS2 Movement Trainer live session stats (0xFC 0x06)" }
+    },
+    "/api/v1/fft": {
+      "get": { "summary": "Live 32-band audio spectrum and beat telemetry" }
+    },
+    "/api/v1/events": {
+      "get": { "summary": "Server-Sent Events (SSE) live push stream of keyboard status and dormant/wake state" }
+    },
+    "/api/v1/theme": {
+      "post": { "summary": "Switch Living Seascape theme in RAM (sunset | night | dawn | custom | auto)" }
+    },
+    "/api/v1/custom-theme": {
+      "post": { "summary": "Set 7-color Custom Seascape palette in RAM (0xFC 0x0B)" }
+    },
+    "/api/v1/alert": {
+      "post": { "summary": "Trigger top-row RGB alert flash in RAM (0xFC 0x03)" }
+    },
+    "/api/v1/osd": {
+      "post": { "summary": "Render Standard/Game Mode hardware OSD bar, mute pulse, VU meter, or edge flash (0xFC 0x0D)" }
+    },
+    "/api/v1/audio-pulse": {
+      "post": { "summary": "Inject audio-reactive wave ripple into Seascape shader (0xFC 0x0C)" }
+    },
+    "/api/v1/tactical": {
+      "post": { "summary": "Set Game Mode CS2 tactical HUD state (0xFC 0x05)" }
+    },
+    "/api/v1/flags": {
+      "post": { "summary": "Update runtime flags (debounce, rain, trainer_strict, Game-Mode SOCD)" }
+    },
+    "/api/v1/layer": {
+      "post": { "summary": "Activate or clear RAM app profile layer (_USER0.._USER5)" }
+    },
+    "/api/v1/clear": {
+      "post": { "summary": "Clear active alert, OSD bar, and tactical HUD" }
+    },
+    "/api/v1/dfu/pause": {
+      "post": { "summary": "Release RawHID handle and pause presence polling for WB32 DFU flashing" }
+    },
+    "/api/v1/dfu/resume": {
+      "post": { "summary": "Resume RawHID daemon polling after DFU flashing" }
+    }
+  }
+}
