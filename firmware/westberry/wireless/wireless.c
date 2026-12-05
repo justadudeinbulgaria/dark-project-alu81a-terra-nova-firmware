@@ -4,6 +4,7 @@
 
 #include "quantum.h"
 #include "wireless.h"
+#include "wls_nkro_opt.h"
 
 #ifndef WLS_INQUIRY_BAT_TIME
 #    define WLS_INQUIRY_BAT_TIME 3000
@@ -13,7 +14,17 @@
 #    define WLS_KEYBOARD_REPORT_KEYS KEYBOARD_REPORT_KEYS
 #endif
 
-static uint8_t wls_devs = DEVS_USB;
+static uint8_t wls_devs                               = DEVS_USB;
+static bool    wls_gaming_mode                        = false;
+static uint8_t last_nkro_overflow[MD_SND_CMD_NKRO_LEN] = {0};
+
+void wireless_set_gaming_mode(bool active) {
+    wls_gaming_mode = active;
+}
+
+bool wireless_is_gaming_mode(void) {
+    return wls_gaming_mode;
+}
 
 void last_matrix_activity_trigger(void);
 
@@ -150,7 +161,12 @@ void wireless_send_nkro(report_nkro_t *report) {
 #endif
 
     wireless_driver.send_keyboard(&temp_report_keyboard);
-    md_send_nkro(wls_report_nkro);
+    if (report == NULL) {
+        memset(last_nkro_overflow, 0, sizeof(last_nkro_overflow));
+        md_send_nkro(wls_report_nkro);
+    } else if (wls_nkro_should_send_overflow(last_nkro_overflow, wls_report_nkro)) {
+        md_send_nkro(wls_report_nkro);
+    }
 }
 
 void wireless_send_mouse(report_mouse_t *report) __attribute__((weak));
@@ -226,6 +242,7 @@ void wireless_devs_change(uint8_t old_devs, uint8_t new_devs, bool reset) {
     if ((wls_devs != new_devs) || reset) {
         *md_getp_state()     = MD_STATE_DISCONNECTED;
         *md_getp_indicator() = 0;
+        memset(last_nkro_overflow, 0, sizeof(last_nkro_overflow));
     }
 
     wls_devs = new_devs;
@@ -261,7 +278,9 @@ void wireless_task(void) {
     } else if (lpwr_get_state() == LPWR_NORMAL) {
         static uint32_t inqtimer = 0x00;
 
-        if (sync_timer_elapsed32(inqtimer) >= (WLS_INQUIRY_BAT_TIME)) {
+        /* Defer periodic battery UART polls during active typing/gaming to keep 2.4GHz bus clear */
+        if (!wls_gaming_mode && last_input_activity_elapsed() >= 500 &&
+            sync_timer_elapsed32(inqtimer) >= (WLS_INQUIRY_BAT_TIME)) {
             if (md_inquire_bat()) {
                 inqtimer = sync_timer_read32();
             }

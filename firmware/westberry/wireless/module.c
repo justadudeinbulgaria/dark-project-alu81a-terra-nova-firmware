@@ -278,9 +278,9 @@ void md_init(void) {
 }
 
 void md_main_task(void) {
-
-    md_send_pkt_task();
+    /* Drain RX ACKs before TX so queued reports dispatch on the same scan tick */
     md_receive_msg_task();
+    md_send_pkt_task();
 }
 
 uint8_t *md_getp_state(void) {
@@ -313,6 +313,12 @@ void md_send_pkt(uint8_t *data, uint32_t len) {
     uart_transmit(data, len);
 }
 
+static inline void md_kick_tx(void) {
+    if (smsg_get_state() == smsg_state_free) {
+        md_send_pkt_task();
+    }
+}
+
 void md_send_kb(uint8_t *data) {
     uint8_t sdata[MD_SND_CMD_KB_LEN + 2] = {0x00};
 
@@ -320,6 +326,7 @@ void md_send_kb(uint8_t *data) {
     memcpy(&sdata[1], data, sizeof(sdata) - 2);
     md_calc_check_sum(sdata, sizeof(sdata) - 1);
     smsg_push(sdata, sizeof(sdata));
+    md_kick_tx();
 }
 
 void md_send_nkro(uint8_t *data) {
@@ -329,6 +336,7 @@ void md_send_nkro(uint8_t *data) {
     memcpy(&sdata[1], data, sizeof(sdata) - 2);
     md_calc_check_sum(sdata, sizeof(sdata) - 1);
     smsg_push(sdata, sizeof(sdata));
+    md_kick_tx();
 }
 
 void md_send_consumer(uint8_t *data) {
@@ -338,6 +346,7 @@ void md_send_consumer(uint8_t *data) {
     memcpy(&sdata[1], data, sizeof(sdata) - 2);
     md_calc_check_sum(sdata, sizeof(sdata) - 1);
     smsg_push(sdata, sizeof(sdata));
+    md_kick_tx();
 }
 
 void md_send_system(uint8_t *data) {
@@ -347,6 +356,7 @@ void md_send_system(uint8_t *data) {
     memcpy(&sdata[1], data, sizeof(sdata) - 2);
     md_calc_check_sum(sdata, sizeof(sdata) - 1);
     smsg_push(sdata, sizeof(sdata));
+    md_kick_tx();
 }
 
 void md_send_fn(uint8_t *data) {
@@ -356,6 +366,7 @@ void md_send_fn(uint8_t *data) {
     memcpy(&sdata[1], data, sizeof(sdata) - 2);
     md_calc_check_sum(sdata, sizeof(sdata) - 1);
     smsg_push(sdata, sizeof(sdata));
+    md_kick_tx();
 }
 
 void md_send_mouse(uint8_t *data) {
@@ -365,6 +376,7 @@ void md_send_mouse(uint8_t *data) {
     memcpy(&sdata[1], data, sizeof(sdata) - 2);
     md_calc_check_sum(sdata, sizeof(sdata) - 1);
     smsg_push(sdata, sizeof(sdata));
+    md_kick_tx();
 }
 
 void md_send_devinfo(const char *name) {
