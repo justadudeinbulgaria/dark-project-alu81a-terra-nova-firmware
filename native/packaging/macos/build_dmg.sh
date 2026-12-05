@@ -140,7 +140,20 @@ cp "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$DMG_STAGING/THIRD_PARTY_NOTICES.md"
 
 DMG_OUT="$DIST_DIR/TerraNova-v${VERSION}-macos-${ARCH}.dmg"
 rm -f "$DMG_OUT"
-hdiutil create -volname "Terra Nova Control Center" -srcfolder "$DMG_STAGING" -ov -format UDZO "$DMG_OUT"
+DMG_OK=0
+for attempt in 1 2 3 4 5; do
+    if hdiutil create -volname "Terra Nova Control Center" -srcfolder "$DMG_STAGING" -ov -format UDZO "$DMG_OUT"; then
+        DMG_OK=1
+        break
+    fi
+    echo "WARNING: hdiutil create failed (attempt ${attempt}/5); retrying in 3s..." >&2
+    rm -f "$DMG_OUT"
+    sleep 3
+done
+if [ "$DMG_OK" -ne 1 ]; then
+    echo "ERROR: hdiutil create failed after 5 attempts" >&2
+    exit 1
+fi
 hdiutil verify "$DMG_OUT"
 
 echo "==> Creating native macOS .pkg installer..."

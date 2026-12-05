@@ -10,17 +10,36 @@ on:
       - ".github/workflows/build-native.yml"
       - "host/99-terra-nova.rules"
       - "host/ghub_terra_nova_bridge.lua"
+      - "host/gamestate_integration_terranova.cfg"
+  pull_request:
+    branches: [main]
+    paths:
+      - "native/**"
+      - ".github/workflows/build-native.yml"
+      - "host/99-terra-nova.rules"
+      - "host/ghub_terra_nova_bridge.lua"
+      - "host/gamestate_integration_terranova.cfg"
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version override (e.g. 1.2.0; defaults to native/Cargo.toml)"
+        required: false
+        default: ""
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build-macos:
     name: macOS arm64 (.dmg + .pkg)
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -29,13 +48,28 @@ jobs:
         run: cargo test --manifest-path native/Cargo.toml --workspace
       - name: Build .app, .dmg, and .pkg installers
         env:
-          VERSION: ${{ github.ref_type == 'tag' && format('{0}', github.ref_name) || '1.2.0' }}
+          INPUT_VER: ${{ inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          VER="${VERSION#v}"
+          set -euo pipefail
+          if [ -n "$INPUT_VER" ]; then
+            VER="${INPUT_VER#v}"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            VER="${REF_NAME#v}"
+          else
+            VER="$(awk -F'"' '/^version *=/{print $2; exit}' native/Cargo.toml)"
+          fi
+          if [ -z "$VER" ]; then
+            echo "ERROR: Could not determine package version" >&2
+            exit 1
+          fi
+          echo "Packaging Terra Nova v${VER} for macOS..."
           VERSION="$VER" bash native/packaging/macos/build_dmg.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installers-macos-arm64
+          if-no-files-found: error
           path: |
             native/dist/*.dmg
             native/dist/*.pkg
@@ -43,8 +77,9 @@ jobs:
   build-windows:
     name: Windows x64 (Setup.exe + .zip)
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -54,16 +89,42 @@ jobs:
       - name: Build Windows Setup.exe (Inno Setup) and portable .zip
         shell: pwsh
         env:
-          RAW_VER: ${{ github.ref_type == 'tag' && format('{0}', github.ref_name) || '1.2.0' }}
+          INPUT_VER: ${{ inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
-            choco install innosetup -y
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $isccFound = (Get-Command iscc -ErrorAction SilentlyContinue) -or
+                       (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") -or
+                       (Test-Path "C:\Program Files\Inno Setup 6\ISCC.exe")
+          if (-not $isccFound) {
+            for ($i = 1; $i -le 3; $i++) {
+              try {
+                choco install innosetup -y --no-progress
+                break
+              } catch {
+                if ($i -eq 3) { throw }
+                Write-Warning "choco install innosetup attempt $i failed; retrying in 5s..."
+                Start-Sleep -Seconds 5
+              }
+            }
           }
-          $ver = $env:RAW_VER -replace '^v', ''
+          if ($env:INPUT_VER) {
+            $ver = $env:INPUT_VER -replace '^v', ''
+          } elseif ($env:REF_TYPE -eq 'tag') {
+            $ver = $env:REF_NAME -replace '^v', ''
+          } else {
+            $match = Select-String -Path native\Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+            $ver = $match.Matches.Groups[1].Value
+          }
+          if (-not $ver) { throw "Could not determine package version" }
+          Write-Host "Packaging Terra Nova v$ver for Windows..."
           .\native\packaging\windows\package_windows.ps1 -Version $ver
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installers-windows-x64
+          if-no-files-found: error
           path: |
             native/dist/*-windows-x64-Setup.exe
             native/dist/*-windows-x64.zip
@@ -71,12 +132,22 @@ jobs:
   build-linux:
     name: Linux x64 (.deb + .tar.gz)
     runs-on: ubuntu-22.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install native Linux build libraries
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libudev-dev libgtk-3-dev libayatana-appindicator3-dev libasound2-dev libxdo-dev pkg-config dpkg-dev
+          set -euo pipefail
+          for i in 1 2 3; do
+            if sudo apt-get update --fix-missing && \
+               sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
+                 libudev-dev libgtk-3-dev libayatana-appindicator3-dev libasound2-dev libxdo-dev pkg-config dpkg-dev; then
+              exit 0
+            fi
+            echo "apt-get attempt $i failed; retrying in 5s..." >&2
+            sleep 5
+          done
+          exit 1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -85,36 +156,79 @@ jobs:
         run: cargo test --manifest-path native/Cargo.toml --workspace
       - name: Build Linux .deb and portable .tar.gz
         env:
-          VERSION: ${{ github.ref_type == 'tag' && format('{0}', github.ref_name) || '1.2.0' }}
+          INPUT_VER: ${{ inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          VER="${VERSION#v}"
+          set -euo pipefail
+          if [ -n "$INPUT_VER" ]; then
+            VER="${INPUT_VER#v}"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            VER="${REF_NAME#v}"
+          else
+            VER="$(awk -F'"' '/^version *=/{print $2; exit}' native/Cargo.toml)"
+          fi
+          if [ -z "$VER" ]; then
+            echo "ERROR: Could not determine package version" >&2
+            exit 1
+          fi
+          echo "Packaging Terra Nova v${VER} for Linux..."
           VERSION="$VER" bash native/packaging/linux/build_linux_pkg.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installers-linux-x64
+          if-no-files-found: error
           path: |
             native/dist/*.deb
             native/dist/*.tar.gz
 
   attach-release:
     name: Attach Cross-OS Installers to GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [build-macos, build-windows, build-linux]
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
-      - name: Generate NATIVE_SHA256SUMS.txt and attach to Release
+      - name: Verify artifacts, generate NATIVE_SHA256SUMS.txt, and attach to Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
+          set -euo pipefail
           cd release-assets
+          shopt -s nullglob
+          for ext in dmg pkg exe zip deb tar.gz; do
+            matches=(*."$ext")
+            if [ "${#matches[@]}" -eq 0 ]; then
+              echo "ERROR: Missing expected *.$ext artifact in release-assets" >&2
+              ls -la >&2
+              exit 1
+            fi
+          done
           sha256sum * > ../NATIVE_SHA256SUMS.txt
           mv ../NATIVE_SHA256SUMS.txt .
           cat NATIVE_SHA256SUMS.txt
-          gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1 || gh release create "$TAG" --repo "$GH_REPO" --title "$TAG" --generate-notes
-          gh release upload "$TAG" * --repo "$GH_REPO" --clobber
+
+          retry_gh() {
+            local attempt
+            for attempt in 1 2 3; do
+              if "$@"; then
+                return 0
+              fi
+              echo "Command failed (attempt $attempt/3): $*" >&2
+              sleep 5
+            done
+            return 1
+          }
+
+          if ! gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            retry_gh gh release create "$TAG" --repo "$GH_REPO" --title "$TAG" --generate-notes
+          fi
+          retry_gh gh release upload "$TAG" * --repo "$GH_REPO" --clobber
