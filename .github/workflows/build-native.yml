@@ -109,10 +109,12 @@ jobs:
       - name: Generate NATIVE_SHA256SUMS.txt and attach to Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           cd release-assets
-          sha256sum * > NATIVE_SHA256SUMS.txt
+          sha256sum * > ../NATIVE_SHA256SUMS.txt
+          mv ../NATIVE_SHA256SUMS.txt .
           cat NATIVE_SHA256SUMS.txt
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes
-          gh release upload "$TAG" * --clobber
+          gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1 || gh release create "$TAG" --repo "$GH_REPO" --title "$TAG" --generate-notes
+          gh release upload "$TAG" * --repo "$GH_REPO" --clobber
