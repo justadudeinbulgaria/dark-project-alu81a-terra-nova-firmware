@@ -30,6 +30,7 @@ static bool             g_bat_bar_active          = false;
 static bool             g_rgb_user_off            = false;
 static bool             g_scrolllock_game_active  = false;
 static bool             g_rawhid_game_active      = false;
+static bool             g_manual_tactical_active  = false;
 static uint8_t          g_app_layer               = 0xFF; /* 0xFF = none */
 static bool             g_stage1_rgb_asleep       = false;
 static bool             g_stage1_rgb_was_enabled  = true;
@@ -71,7 +72,20 @@ static void tn_sync_visual_strafe(void) {
 }
 
 static void tn_refresh_game_active_flag(void) {
-    vis_ghub_game_active = g_scrolllock_game_active || g_rawhid_game_active;
+    vis_ghub_game_active = g_scrolllock_game_active || g_rawhid_game_active || g_manual_tactical_active;
+}
+
+static void tn_toggle_manual_tactical(void) {
+    if (vis_ghub_game_active) {
+        g_manual_tactical_active = false;
+        g_rawhid_game_active     = false;
+        g_scrolllock_game_active = false;
+        vis_c4_leds_lit          = 0;
+        vis_active_slot          = 0;
+    } else {
+        g_manual_tactical_active = true;
+    }
+    tn_refresh_game_active_flag();
 }
 
 static void tn_apply_gaming_mode(bool on) {
@@ -508,9 +522,24 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
                 g_eeclr_token = INVALID_DEFERRED_TOKEN;
             }
             return false;
-        case KC_HOME:
-            /* Master Movement Trainer toggle in Game Mode (swallowed); normal Home in Normal Mode */
-            return mt_toggle(&g_mt, vis_hw_game_mode, record->event.pressed);
+        case KC_HOME: {
+            /* Solo tap in Game Mode toggles Movement Trainer; chorded with End toggles CS2 Tactical Mode */
+            bool tactical_toggled = false;
+            bool pass             = mt_on_home(&g_mt, vis_hw_game_mode, record->event.pressed, &tactical_toggled);
+            if (tactical_toggled) {
+                tn_toggle_manual_tactical();
+            }
+            return pass;
+        }
+        case KC_END: {
+            /* Chorded with Home in Game Mode toggles CS2 Tactical Mode (swallowed); solo passes End through */
+            bool tactical_toggled = false;
+            bool pass             = mt_on_end(&g_mt, vis_hw_game_mode, record->event.pressed, &tactical_toggled);
+            if (tactical_toggled) {
+                tn_toggle_manual_tactical();
+            }
+            return pass;
+        }
         case CS_TRAINER_TOG:
             /* Rebindable Vial Movement Trainer toggle (active in Game Mode, always swallowed) */
             (void)mt_toggle(&g_mt, vis_hw_game_mode, record->event.pressed);

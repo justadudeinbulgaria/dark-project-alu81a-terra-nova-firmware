@@ -54,6 +54,12 @@ typedef struct {
     uint32_t ctrl_up_ts;
     uint32_t cj_fb_ts;
     uint8_t  cj_grade;
+
+    /* Home + End on-board Tactical Mode chord state (RAM-only) */
+    bool     home_held;
+    bool     end_held;
+    bool     home_chord_used;
+    bool     end_swallowed;
 } mt_state_t;
 
 void mt_init(mt_state_t *st);
@@ -61,6 +67,8 @@ void mt_clear_transient(mt_state_t *st);
 
 /* Returns false when key should be swallowed (Game Mode), true to pass through (Normal Mode) */
 bool mt_toggle(mt_state_t *st, bool hw_game_mode, bool pressed);
+bool mt_on_home(mt_state_t *st, bool hw_game_mode, bool pressed, bool *tactical_toggled);
+bool mt_on_end(mt_state_t *st, bool hw_game_mode, bool pressed, bool *tactical_toggled);
 
 void mt_tick(mt_state_t *st, bool trainer_live, uint32_t now_ms);
 void mt_on_a(mt_state_t *st, bool trainer_live, bool pressed, uint32_t now_ms);

@@ -11,13 +11,17 @@ void mt_init(mt_state_t *st) {
 }
 
 void mt_clear_transient(mt_state_t *st) {
-    st->bhop_airborne  = false;
-    st->bhop_grade     = MT_GRADE_IDLE;
-    st->strafe_grade   = MT_GRADE_IDLE;
-    st->cj_grade       = MT_GRADE_IDLE;
-    st->overlap_active = false;
-    st->a_up_valid     = false;
-    st->d_up_valid     = false;
+    st->bhop_airborne   = false;
+    st->bhop_grade      = MT_GRADE_IDLE;
+    st->strafe_grade    = MT_GRADE_IDLE;
+    st->cj_grade        = MT_GRADE_IDLE;
+    st->overlap_active  = false;
+    st->a_up_valid      = false;
+    st->d_up_valid      = false;
+    st->home_held       = false;
+    st->end_held        = false;
+    st->home_chord_used = false;
+    st->end_swallowed   = false;
 }
 
 bool mt_toggle(mt_state_t *st, bool hw_game_mode, bool pressed) {
@@ -29,6 +33,73 @@ bool mt_toggle(mt_state_t *st, bool hw_game_mode, bool pressed) {
         mt_clear_transient(st);
     }
     return false; /* Swallow key in Game Mode so zero HID packets go to CS2/OS */
+}
+
+bool mt_on_home(mt_state_t *st, bool hw_game_mode, bool pressed, bool *tactical_toggled) {
+    if (tactical_toggled != NULL) {
+        *tactical_toggled = false;
+    }
+    if (!hw_game_mode) {
+        st->home_held       = false;
+        st->home_chord_used = false;
+        return true; /* Normal Home key in Normal Mode */
+    }
+    if (pressed) {
+        st->home_held = true;
+        if (st->end_held) {
+            st->home_chord_used = true;
+            if (tactical_toggled != NULL) {
+                *tactical_toggled = true;
+            }
+        } else {
+            st->home_chord_used = false;
+        }
+    } else {
+        st->home_held = false;
+        if (!st->home_chord_used) {
+            st->trainer_on     = !st->trainer_on;
+            st->bhop_airborne  = false;
+            st->bhop_grade     = MT_GRADE_IDLE;
+            st->strafe_grade   = MT_GRADE_IDLE;
+            st->cj_grade       = MT_GRADE_IDLE;
+            st->overlap_active = false;
+            st->a_up_valid     = false;
+            st->d_up_valid     = false;
+        }
+        st->home_chord_used = false;
+    }
+    return false; /* Always swallowed in Game Mode */
+}
+
+bool mt_on_end(mt_state_t *st, bool hw_game_mode, bool pressed, bool *tactical_toggled) {
+    if (tactical_toggled != NULL) {
+        *tactical_toggled = false;
+    }
+    if (!hw_game_mode) {
+        st->end_held      = false;
+        st->end_swallowed = false;
+        return true; /* Normal End key in Normal Mode */
+    }
+    if (pressed) {
+        st->end_held = true;
+        if (st->home_held) {
+            st->home_chord_used = true;
+            st->end_swallowed   = true;
+            if (tactical_toggled != NULL) {
+                *tactical_toggled = true;
+            }
+            return false; /* Swallow End when chorded with Home */
+        }
+        st->end_swallowed = false;
+        return true;
+    } else {
+        st->end_held = false;
+        if (st->end_swallowed) {
+            st->end_swallowed = false;
+            return false;
+        }
+        return true;
+    }
 }
 
 void mt_tick(mt_state_t *st, bool trainer_live, uint32_t now_ms) {

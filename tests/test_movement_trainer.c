@@ -175,12 +175,69 @@ static void test_timer_wraparound_and_inactive_gating(void) {
     assert(!st.key_a_held && st.key_d_held);
 }
 
+static void test_home_end_tactical_chord(void) {
+    mt_state_t st;
+    mt_init(&st);
+    bool tactical_toggled = false;
+
+    /* 1. Normal Mode: Home and End both pass through without triggering trainer or tactical */
+    assert(mt_on_home(&st, false, true, &tactical_toggled) == true);
+    assert(!tactical_toggled && !st.trainer_on);
+    assert(mt_on_end(&st, false, true, &tactical_toggled) == true);
+    assert(!tactical_toggled && !st.trainer_on);
+    assert(mt_on_end(&st, false, false, &tactical_toggled) == true);
+    assert(mt_on_home(&st, false, false, &tactical_toggled) == true);
+    assert(!tactical_toggled && !st.trainer_on);
+
+    /* 2. Game Mode solo Home tap: toggles trainer_on on release, swallows both, no tactical toggle */
+    assert(mt_on_home(&st, true, true, &tactical_toggled) == false);
+    assert(!st.trainer_on && !tactical_toggled);
+    assert(mt_on_home(&st, true, false, &tactical_toggled) == false);
+    assert(st.trainer_on && !tactical_toggled);
+
+    /* 3. Game Mode Home + End chord (Home first, End second): toggles tactical, swallows BOTH, does NOT flip trainer_on */
+    assert(mt_on_home(&st, true, true, &tactical_toggled) == false);
+    assert(!tactical_toggled);
+    assert(mt_on_end(&st, true, true, &tactical_toggled) == false);
+    assert(tactical_toggled);
+    assert(st.trainer_on); /* Unchanged! */
+    tactical_toggled = false;
+    assert(mt_on_end(&st, true, false, &tactical_toggled) == false);
+    assert(mt_on_home(&st, true, false, &tactical_toggled) == false);
+    assert(!tactical_toggled && st.trainer_on); /* Still unchanged! */
+
+    /* 4. Game Mode Home + End chord releasing Home BEFORE End: still swallows End release cleanly */
+    assert(mt_on_home(&st, true, true, &tactical_toggled) == false);
+    assert(mt_on_end(&st, true, true, &tactical_toggled) == false);
+    assert(tactical_toggled);
+    tactical_toggled = false;
+    assert(mt_on_home(&st, true, false, &tactical_toggled) == false);
+    assert(mt_on_end(&st, true, false, &tactical_toggled) == false);
+    assert(!tactical_toggled && st.trainer_on);
+
+    /* 5. Game Mode End first, then Home: End passes down & up (never sticks!), chord still fires tactical */
+    assert(mt_on_end(&st, true, true, &tactical_toggled) == true);
+    assert(!tactical_toggled);
+    assert(mt_on_home(&st, true, true, &tactical_toggled) == false);
+    assert(tactical_toggled);
+    tactical_toggled = false;
+    assert(mt_on_home(&st, true, false, &tactical_toggled) == false);
+    assert(mt_on_end(&st, true, false, &tactical_toggled) == true); /* Clean release! */
+    assert(!tactical_toggled && st.trainer_on);
+
+    /* 6. Solo End in Game Mode passes through normally */
+    assert(mt_on_end(&st, true, true, &tactical_toggled) == true);
+    assert(mt_on_end(&st, true, false, &tactical_toggled) == true);
+    assert(!tactical_toggled);
+}
+
 int main(void) {
     test_toggle_and_reset();
     test_strafe_sync_and_overlap();
     test_crouch_jump_and_jumpbug();
     test_bhop_rhythm_and_timeout();
     test_timer_wraparound_and_inactive_gating();
+    test_home_end_tactical_chord();
     printf("test_movement_trainer: ALL TESTS PASSED\n");
     return 0;
 }

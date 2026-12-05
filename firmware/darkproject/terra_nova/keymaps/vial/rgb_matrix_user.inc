@@ -207,7 +207,7 @@ static inline void get_cs_tactical_color(uint8_t row, uint8_t col, uint8_t scale
 
     if (row == 0) {
         if (col == 0) {
-            cr = 212; cg = 163; cb = 89; /* Esc: Warm Boat Ochre */
+            cr = 168; cg = 124; cb = 62; /* Esc: Balanced Warm Boat Ochre */
         } else if (col >= 1 && col <= 12 && vis_c4_leds_lit > 0) {
             if (col <= vis_c4_leds_lit) {
                 if (vis_c4_leds_lit <= 3) {
@@ -361,9 +361,9 @@ static bool KANAGAWA_TACTICAL(effect_params_t *params) {
             } else if (show_game_idle) {
                 /* MODE B: Hardware Switch ON + Desktop/Alt-Tab -> Darker Calm Static Indigo Idle */
                 if (r == 0 && c == 0) {
-                    out_r = (uint8_t)(((uint16_t)212 * brightness) >> 8);
-                    out_g = (uint8_t)(((uint16_t)163 * brightness) >> 8);
-                    out_b = (uint8_t)(((uint16_t)89  * brightness) >> 8);
+                    out_r = (uint8_t)(((uint16_t)110 * brightness) >> 8);
+                    out_g = (uint8_t)(((uint16_t)80  * brightness) >> 8);
+                    out_b = (uint8_t)(((uint16_t)38  * brightness) >> 8);
                 } else if (mt->trainer_on && r == 1 && c == 14) {
                     /* Subtle violet glow on Home so armed trainer state is visible before entering CS2 */
                     out_r = (uint8_t)(((uint16_t)105 * brightness) >> 8);
@@ -377,10 +377,10 @@ static bool KANAGAWA_TACTICAL(effect_params_t *params) {
             } else {
                 /* MODE C: Normal Mode -> Live 60 FPS Detailed Dark-Blue Kanagawa 2D Water Solver */
                 if ((r == 0 && c == 0) || (r == 3 && c == 12)) {
-                    /* Novelty Esc (0,0) + ANSI Enter (3,12) Boat Ochre anchors */
-                    out_r = (uint8_t)(((uint16_t)212 * brightness) >> 8);
-                    out_g = (uint8_t)(((uint16_t)163 * brightness) >> 8);
-                    out_b = (uint8_t)(((uint16_t)89  * brightness) >> 8);
+                    /* Novelty Esc (0,0) + ANSI Enter (3,12) Balanced Boat Ochre anchors */
+                    out_r = (uint8_t)(((uint16_t)128 * brightness) >> 8);
+                    out_g = (uint8_t)(((uint16_t)94  * brightness) >> 8);
+                    out_b = (uint8_t)(((uint16_t)46  * brightness) >> 8);
                 } else {
                     height_to_kanagawa_rgb(sample_kanagawa_height(led_idx), brightness, &out_r, &out_g, &out_b);
                 }
