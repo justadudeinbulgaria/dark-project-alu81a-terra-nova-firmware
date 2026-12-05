@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+name: Build Native Apps & Installers (macOS / Windows / Linux)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "native/**"
+      - ".github/workflows/build-native.yml"
+      - "host/99-terra-nova.rules"
+      - "host/ghub_terra_nova_bridge.lua"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: macOS arm64 (.dmg + .pkg)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path native/Cargo.toml --workspace
+      - name: Build .app, .dmg, and .pkg installers
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && format('{0}', github.ref_name) || '1.2.0' }}
+        run: |
+          VER="${VERSION#v}"
+          VERSION="$VER" bash native/packaging/macos/build_dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-macos-arm64
+          path: |
+            native/dist/*.dmg
+            native/dist/*.pkg
+
+  build-windows:
+    name: Windows x64 (Setup.exe + .zip)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path native/Cargo.toml --workspace
+      - name: Build Windows Setup.exe (Inno Setup) and portable .zip
+        shell: pwsh
+        env:
+          RAW_VER: ${{ github.ref_type == 'tag' && format('{0}', github.ref_name) || '1.2.0' }}
+        run: |
+          $ver = $env:RAW_VER -replace '^v', ''
+          .\native\packaging\windows\package_windows.ps1 -Version $ver
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-windows-x64
+          path: |
+            native/dist/*-windows-x64-Setup.exe
+            native/dist/*-windows-x64.zip
+
+  build-linux:
+    name: Linux x64 (.deb + .tar.gz)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native Linux build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev libgtk-3-dev libayatana-appindicator3-dev libasound2-dev pkg-config dpkg-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path native/Cargo.toml --workspace
+      - name: Build Linux .deb and portable .tar.gz
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && format('{0}', github.ref_name) || '1.2.0' }}
+        run: |
+          VER="${VERSION#v}"
+          VERSION="$VER" bash native/packaging/linux/build_linux_pkg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-linux-x64
+          path: |
+            native/dist/*.deb
+            native/dist/*.tar.gz
+
+  attach-release:
+    name: Attach Cross-OS Installers to GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-macos, build-windows, build-linux]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate NATIVE_SHA256SUMS.txt and attach to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd release-assets
+          sha256sum * > NATIVE_SHA256SUMS.txt
+          cat NATIVE_SHA256SUMS.txt
+          gh release upload "$TAG" * --clobber

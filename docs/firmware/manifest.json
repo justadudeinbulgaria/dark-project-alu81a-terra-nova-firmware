@@ -4,9 +4,18 @@
   "dfu_vid_pid": "0x342D:0xDFA0",
   "releases": [
     {
-      "tag": "v1.1.0",
+      "tag": "v1.2.0",
       "date": "2026-12-05",
       "latest": true,
+      "path": "firmware/releases/v1.2.0/darkproject_terra_nova_vial.bin",
+      "size": 71224,
+      "sha256": "6dc945a091b3f5e423dbbfd366de6273979ee70e20b149ba30bd8b4d1f03c90c",
+      "notes": "RAM-only Standard/Game Mode Hardware OSD Bar (0xFC 0x0D: smooth fractional 1-0 volume/mute bar, F1-F12 VU/CPU/C4 meters, outer-edge kill/media/API flashes; +16 B SRAM, Safe Mode protected) + Native Rust macOS/Windows/Linux Apps & Installers."
+    },
+    {
+      "tag": "v1.1.0",
+      "date": "2026-12-05",
+      "latest": false,
       "path": "firmware/releases/v1.1.0/darkproject_terra_nova_vial.bin",
       "size": 70520,
       "sha256": "b04b2daa4805d77a4e374ea064dafdf2a3ad1ecdeb8c504d5d5f36aa3ab941b6",
