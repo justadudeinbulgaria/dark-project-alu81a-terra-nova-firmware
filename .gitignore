@@ -4,6 +4,8 @@ vial-qmk/
 .toolchain/
 .superpowers/
 .build_tests/
+native/target/
+native/dist/
 __pycache__/
 *.pyc
 *.bin

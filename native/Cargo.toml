@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/terra-nova-core",
+]
+
+[workspace.package]
+version = "1.2.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/justadudeinbulgaria/dark-project-alu81a-terra-nova-firmware"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
