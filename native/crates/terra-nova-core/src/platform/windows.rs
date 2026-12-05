@@ -111,7 +111,7 @@ pub fn is_launch_at_login_enabled() -> bool {
     unsafe {
         let mut hkey = Default::default();
         let sub = HSTRING::from(RUN_KEY);
-        if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(sub.as_ptr()), None, KEY_READ, &mut hkey).is_err() {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(sub.as_ptr()), 0, KEY_READ, &mut hkey).is_err() {
             return false;
         }
         let name = HSTRING::from(RUN_VAL);
@@ -125,7 +125,7 @@ pub fn set_launch_at_login(enabled: bool, exe_path: &Path) -> Result<(), String>
     unsafe {
         let mut hkey = Default::default();
         let sub = HSTRING::from(RUN_KEY);
-        RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(sub.as_ptr()), None, KEY_WRITE, &mut hkey)
+        RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(sub.as_ptr()), 0, KEY_WRITE, &mut hkey)
             .ok()
             .map_err(|e| format!("RegOpenKeyExW failed: {e}"))?;
         let name = HSTRING::from(RUN_VAL);
@@ -133,7 +133,7 @@ pub fn set_launch_at_login(enabled: bool, exe_path: &Path) -> Result<(), String>
             let cmd = format!("\"{}\" --minimized", exe_path.to_string_lossy());
             let wide: Vec<u16> = cmd.encode_utf16().chain(std::iter::once(0)).collect();
             let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
-            RegSetValueExW(hkey, PCWSTR(name.as_ptr()), None, REG_SZ, Some(bytes))
+            RegSetValueExW(hkey, PCWSTR(name.as_ptr()), 0, REG_SZ, Some(bytes))
                 .ok()
                 .map_err(|e| format!("RegSetValueExW failed: {e}"))
         } else {

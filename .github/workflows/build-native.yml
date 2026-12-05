@@ -18,7 +18,7 @@ permissions:
 jobs:
   build-macos:
     name: macOS arm64 (.dmg + .pkg)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -76,7 +76,7 @@ jobs:
       - name: Install native Linux build libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libudev-dev libgtk-3-dev libayatana-appindicator3-dev libasound2-dev pkg-config dpkg-dev
+          sudo apt-get install -y libudev-dev libgtk-3-dev libayatana-appindicator3-dev libasound2-dev libxdo-dev pkg-config dpkg-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

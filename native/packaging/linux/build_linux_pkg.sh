@@ -84,7 +84,7 @@ Section: utils
 Priority: optional
 Architecture: ${ARCH}
 Maintainer: Terra Nova Open Source Community <https://github.com/justadudeinbulgaria/dark-project-alu81a-terra-nova-firmware>
-Depends: libc6, libgtk-3-0, libudev1, libasound2, libayatana-appindicator3-1 | libappindicator3-1
+Depends: libc6, libgtk-3-0, libudev1, libasound2, libxdo3, libayatana-appindicator3-1 | libappindicator3-1
 Description: Native Control Center, Standard-Mode Visualizations & WB32 Flasher for Dark Project ALU81A Terra Nova V1
  Ultra-lean native Rust tray daemon with Deep Dormant disconnected standby,
  Living Seascape Custom Theme editor, native audio/volume/CPU visualizations,
