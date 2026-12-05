@@ -1,1 +1,2 @@
-hid>=1.0.5
+# Windows/macOS/Linux: cython-hidapi bundles hidapi.dll on Windows wheels (no extra DLL setup)
+hidapi>=0.14.0

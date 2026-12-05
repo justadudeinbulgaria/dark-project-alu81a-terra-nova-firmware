@@ -63,17 +63,34 @@ WEAPON_TYPE_TO_SLOT = {
 
 
 def _import_hid() -> Any:
-    """Import hid/hidapi lazily, probing Homebrew libhidapi on macOS if needed."""
-    if sys.platform == "darwin" and not os.environ.get("DYLD_LIBRARY_PATH"):
-        for libdir in ("/opt/homebrew/lib", "/usr/local/lib"):
-            if (Path(libdir) / "libhidapi.dylib").exists():
-                import ctypes
+    """Import hid/hidapi lazily, resolving Homebrew libhidapi.dylib on macOS automatically."""
+    try:
+        import hid  # type: ignore
 
-                try:
-                    ctypes.CDLL(str(Path(libdir) / "libhidapi.dylib"))
-                except OSError:
-                    pass
-                break
+        return hid
+    except ImportError:
+        if sys.platform != "darwin":
+            raise
+
+    import ctypes
+
+    for libdir in ("/opt/homebrew/lib", "/usr/local/lib"):
+        candidate = Path(libdir) / "libhidapi.dylib"
+        if candidate.exists():
+            orig_load = ctypes.cdll.LoadLibrary
+
+            def _patched_load(name: str) -> Any:
+                if name == "libhidapi.dylib":
+                    return orig_load(str(candidate))
+                return orig_load(name)
+
+            ctypes.cdll.LoadLibrary = _patched_load  # type: ignore[method-assign]
+            try:
+                import hid  # type: ignore
+
+                return hid
+            finally:
+                ctypes.cdll.LoadLibrary = orig_load  # type: ignore[method-assign]
     import hid  # type: ignore
 
     return hid
