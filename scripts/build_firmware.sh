@@ -59,13 +59,15 @@ echo "==> Running static anti-brick safety audit ..."
     --src-dir "$REPO_ROOT/firmware/westberry/wireless" \
     --eeprom-backing 0
 
-echo "==> Packaging prebuilt/ artifacts & SHA256SUMS.txt ..."
-mkdir -p "$REPO_ROOT/prebuilt"
+echo "==> Packaging prebuilt/ & docs/firmware/ artifacts & SHA256SUMS.txt ..."
+mkdir -p "$REPO_ROOT/prebuilt" "$REPO_ROOT/docs/firmware"
 cp "$VIAL_QMK_DIR/darkproject_terra_nova_vial.bin" "$REPO_ROOT/prebuilt/darkproject_terra_nova_vial.bin"
 cp "$VIAL_QMK_DIR/.build/darkproject_terra_nova_vial.hex" "$REPO_ROOT/prebuilt/darkproject_terra_nova_vial.hex"
 (
     cd "$REPO_ROOT/prebuilt"
     shasum -a 256 darkproject_terra_nova_vial.bin darkproject_terra_nova_vial.hex > SHA256SUMS.txt
 )
+cp "$REPO_ROOT/prebuilt/darkproject_terra_nova_vial.bin" "$REPO_ROOT/docs/firmware/darkproject_terra_nova_vial.bin"
+cp "$REPO_ROOT/prebuilt/SHA256SUMS.txt" "$REPO_ROOT/docs/firmware/SHA256SUMS.txt"
 cat "$REPO_ROOT/prebuilt/SHA256SUMS.txt"
 echo "==> Build & verification COMPLETE!"

@@ -11,9 +11,10 @@ __pycache__/
 *.d
 *.map
 
-# Track verified prebuilt custom release artifacts
+# Track verified prebuilt custom release artifacts (CLI/Qt + GitHub Pages Web Flasher)
 !prebuilt/darkproject_terra_nova_vial.bin
 !prebuilt/darkproject_terra_nova_vial.hex
+!docs/firmware/darkproject_terra_nova_vial.bin
 
 # Keep raw personal/proprietary stock flash dumps local (checksums stay tracked)
 backups/stock_backup.bin

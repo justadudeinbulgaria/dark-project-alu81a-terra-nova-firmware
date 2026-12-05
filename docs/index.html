@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Terra Nova Web Control &amp; WB32 Flasher — Dark Project ALU81A V1</title>
+  <meta name="description" content="Browser WebHID configurator and WebUSB WB32FQ95 DFU flasher for Dark Project ALU81A Terra Nova V1 (ANSI 81-key, 0x342D:0xE40B / DFU 0xDFA0)." />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Hardware Model Warning -->
+    <div class="banner banner-warn" role="alert">
+      <strong>HARDWARE COMPATIBILITY WARNING — READ FIRST:</strong>
+      Built <strong>ONLY</strong> for <strong>Dark Project ALU81A Terra Nova — V1 (ANSI 81-key, 6×15, Westberry Tech WB32FQ95, USB <code>0x342D:0xE40B</code>, DFU <code>0x342D:0xDFA0</code>)</strong>.
+      Do <strong>NOT</strong> flash onto ISO layouts, other PCB revisions, or other keyboards. Always back up your stock flash first!
+    </div>
+
+    <!-- Browser WebHID/WebUSB Support Banner (hidden on Chromium) -->
+    <div id="browserBanner" class="banner banner-danger hidden" role="alert"></div>
+
+    <!-- Header -->
+    <header class="header">
+      <div class="title-wrap">
+        <div class="logo-dot" aria-hidden="true"></div>
+        <div>
+          <h1>Terra Nova Web Control &amp; Flasher</h1>
+          <p class="subtitle">Dark Project ALU81A Terra Nova V1 · ANSI 81-key · WB32FQ95 · Wired USB &amp; 2.4 GHz RawHID (0xFF60)</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="connBadge" class="badge badge-off">○ DISCONNECTED</span>
+        <button id="btnConnectHid" class="btn btn-accent">Connect Keyboard (WebHID)</button>
+        <button id="btnDisconnectHid" class="btn hidden">Disconnect</button>
+      </div>
+    </header>
+
+    <!-- Hardware Safe Mode Banner (shown automatically when SafeMode=ON) -->
+    <div id="safeBanner" class="banner banner-safe hidden" role="status">
+      <strong>HARDWARE SAFE MODE ACTIVE (USB WRITES LOCKED)</strong> — Read-only status active.
+      All USB/2.4 GHz settings writes, VIA, Vial, and bootloader jumps are blocked at hardware level.
+      Press <strong><code>Fn + S</code></strong> physically on the keyboard to unlock (physical <code>Fn + Backspace</code> DFU flashing still works).
+    </div>
+
+    <!-- Live Telemetry Pill Bar -->
+    <section class="pills" aria-label="Live keyboard telemetry">
+      <span id="pillBattery" class="pill">Battery: --</span>
+      <span id="pillMode" class="pill">Mode: --</span>
+      <span id="pillSocd" class="pill">SOCD: --</span>
+      <span id="pillDebounce" class="pill">Debounce: --</span>
+      <span id="pillTheme" class="pill">Seascape: --</span>
+      <span id="pillWpm" class="pill">WPM: --</span>
+      <span id="pillLayer" class="pill">Layer: --</span>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="visuals" role="tab" aria-selected="true">Seascape &amp; Visuals</button>
+      <button class="tab" data-tab="gaming" role="tab" aria-selected="false">Gaming, SOCD &amp; CS2 Trainer</button>
+      <button class="tab" data-tab="health" role="tab" aria-selected="false">Switch Health &amp; Shortcuts</button>
+      <button class="tab" data-tab="flasher" role="tab" aria-selected="false">WB32 WebUSB Flasher</button>
+    </nav>
+
+    <!-- TAB 1: SEASCAPE & VISUALS -->
+    <main id="tab-visuals" class="panel active" role="tabpanel">
+      <div class="card">
+        <h2>Living Seascape Theme <span class="tag">RAM-only · 0 EEPROM wear · 350 ms cross-fade</span></h2>
+        <div class="row wrap">
+          <button class="btn theme-btn" data-theme="0" data-theme-name="sunset">Sunset (Golden Esc Sun)</button>
+          <button class="btn theme-btn" data-theme="1" data-theme-name="night">Moonlit Night (Stars + Aurora)</button>
+          <button class="btn theme-btn" data-theme="2" data-theme-name="dawn">Sakura Dawn</button>
+          <button id="btnThemeAuto" class="btn">Auto by Local Time</button>
+          <label class="toggle-wrap ml-auto">
+            <input type="checkbox" id="chkRain" />
+            <span>Gentle Rain (<code>Fn + R</code>)</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Transient Top-Row RGB Alert <span class="tag">RAM-only</span></h2>
+        <div class="row wrap gap-sm mb-sm">
+          <span class="muted">Presets:</span>
+          <button class="btn btn-sm alert-preset" data-rgb="0,220,255">Cyan</button>
+          <button class="btn btn-sm alert-preset" data-rgb="20,255,110">Emerald</button>
+          <button class="btn btn-sm alert-preset" data-rgb="255,180,20">Gold</button>
+          <button class="btn btn-sm alert-preset" data-rgb="255,30,30">Crimson</button>
+          <button class="btn btn-sm alert-preset" data-rgb="180,70,255">Violet</button>
+          <button class="btn btn-sm alert-preset" data-rgb="255,255,255">White</button>
+        </div>
+        <div class="row wrap gap-sm">
+          <label class="num-field">R <input type="number" id="alertR" min="0" max="255" value="0" /></label>
+          <label class="num-field">G <input type="number" id="alertG" min="0" max="255" value="210" /></label>
+          <label class="num-field">B <input type="number" id="alertB" min="0" max="255" value="255" /></label>
+          <label class="num-field">Dur (0.1s) <input type="number" id="alertDur" min="1" max="250" value="15" /></label>
+          <button id="btnSendAlert" class="btn btn-accent">Send Alert</button>
+          <button id="btnClearAlert" class="btn">Clear</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Per-App Profile Layer <span class="tag">_USER0.._USER5 · 0.6 s F1–F6 Badge</span></h2>
+        <div class="row wrap gap-sm">
+          <button class="btn app-layer-btn" data-layer="">Clear App Layer</button>
+          <button class="btn app-layer-btn" data-layer="4">_USER0 (L4)</button>
+          <button class="btn app-layer-btn" data-layer="5">_USER1 (L5)</button>
+          <button class="btn app-layer-btn" data-layer="6">_USER2 (L6)</button>
+          <button class="btn app-layer-btn" data-layer="7">_USER3 (L7)</button>
+          <button class="btn app-layer-btn" data-layer="8">_USER4 (L8)</button>
+          <button class="btn app-layer-btn" data-layer="9">_USER5 (L9)</button>
+        </div>
+        <p class="muted mt-sm">
+          Need full keymap, macro, tap-dance, combo, or key-override editing? Open
+          <a href="https://vial.rocks" target="_blank" rel="noopener">vial.rocks</a>
+          (ensure Safe Mode is unlocked with <code>Fn + S</code>). For background active-window switching &amp; CS2 GSI, use the desktop Qt6 app.
+        </p>
+      </div>
+    </main>
+
+    <!-- TAB 2: GAMING, SOCD & CS2 TRAINER -->
+    <section id="tab-gaming" class="panel" role="tabpanel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Sparse Bitmask Debounce <span class="tag">Auto 5 ms Std / 3 ms Game</span></h2>
+          <div class="stack gap-sm mb-sm">
+            <label class="radio-wrap">
+              <input type="radio" name="debMode" id="rbAsym" value="0" checked />
+              <span>Asym Eager-Press / Defer-Release (g3ms Moonstone default)</span>
+            </label>
+            <label class="radio-wrap">
+              <input type="radio" name="debMode" id="rbSym" value="1" />
+              <span>Sym Eager (0 ms press + 0 ms release lockout)</span>
+            </label>
+          </div>
+          <div class="row wrap gap-sm">
+            <span class="muted">Window (<code>Fn + V</code>):</span>
+            <button class="btn deb-ms-btn" data-ms="3">3 ms</button>
+            <button class="btn deb-ms-btn" data-ms="5">5 ms</button>
+            <button class="btn deb-ms-btn" data-ms="8">8 ms</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>3-Mode Hardware SOCD <span class="tag">Game Mode Only</span></h2>
+          <p id="socdNote" class="muted mb-sm">Permanently disabled in Standard Mode — flip the top-edge switch to Game Mode to configure.</p>
+          <div class="row wrap gap-sm mb-sm">
+            <span class="axis-lbl">A + D (<code>Fn+Z</code>)</span>
+            <button class="btn btn-sm socd-btn" data-axis="ad" data-mode="0">OFF</button>
+            <button class="btn btn-sm socd-btn" data-axis="ad" data-mode="1">Neutral (CS2-Legal)</button>
+            <button class="btn btn-sm socd-btn" data-axis="ad" data-mode="2">Last-Input</button>
+          </div>
+          <div class="row wrap gap-sm">
+            <span class="axis-lbl">W + S (<code>Fn+X</code>)</span>
+            <button class="btn btn-sm socd-btn" data-axis="ws" data-mode="0">OFF</button>
+            <button class="btn btn-sm socd-btn" data-axis="ws" data-mode="1">Neutral</button>
+            <button class="btn btn-sm socd-btn" data-axis="ws" data-mode="2">Last-Input</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Live CS2 Movement Trainer Telemetry <span class="tag">Home arms · Home+End tactical</span></h2>
+        <div class="trainer-grid">
+          <div class="mono" id="mtStrafe">Counter-Strafe: --</div>
+          <div class="bar"><div id="pbStrafe" class="bar-fill"></div></div>
+          <div class="mono" id="mtBhop">Bhop Rhythm:    --</div>
+          <div class="bar"><div id="pbBhop" class="bar-fill"></div></div>
+          <div class="mono" id="mtCj">Crouch-Jump:    --</div>
+          <div class="bar"><div id="pbCj" class="bar-fill"></div></div>
+          <div class="mono" id="mtJb">Jumpbug:        --</div>
+          <div></div>
+        </div>
+        <div class="row wrap mt-sm">
+          <label class="toggle-wrap">
+            <input type="checkbox" id="chkStrict" />
+            <span>Strict Pro Mode (&le; 8 ms strafe &amp; bhop vs &le; 14/12 ms normal)</span>
+          </label>
+          <button id="btnResetTrainer" class="btn ml-auto">Reset Session Stats</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>CS2 Tactical &amp; GSI Preview <span class="tag">Game Mode</span></h2>
+        <div class="row wrap gap-sm mb-sm">
+          <label class="toggle-wrap"><input type="checkbox" id="tacActive" checked /><span>Active</span></label>
+          <label class="num-field">Slot <input type="number" id="tacSlot" min="0" max="5" value="1" /></label>
+          <label class="num-field">C4 (0–12) <input type="number" id="tacC4" min="0" max="12" value="0" /></label>
+          <label class="num-field">HP <input type="number" id="tacHp" min="0" max="100" value="100" /></label>
+          <label class="num-field">Flash <input type="number" id="tacFlash" min="0" max="255" value="0" /></label>
+          <label class="toggle-wrap"><input type="checkbox" id="tacAmmoLow" /><span>Low Ammo</span></label>
+          <label class="toggle-wrap"><input type="checkbox" id="tacKit" /><span>Defuse Kit (5s)</span></label>
+        </div>
+        <div class="row wrap gap-sm">
+          <button id="btnApplyTactical" class="btn btn-accent">Apply Tactical State</button>
+          <button id="btnKillPulse" class="btn">Test Kill Pulse</button>
+          <button id="btnClearTactical" class="btn">Clear</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SWITCH HEALTH & SHORTCUTS -->
+    <section id="tab-health" class="panel" role="tabpanel">
+      <div class="card">
+        <div class="row wrap mb-sm">
+          <h2 class="no-margin">Per-Key Mechanical Chatter Monitor <span class="tag">sub-25 ms re-trigger detector</span></h2>
+          <div class="row gap-sm ml-auto">
+            <button id="btnRefreshHealth" class="btn btn-accent">Refresh Now</button>
+            <button id="btnResetHealth" class="btn">Reset Counters</button>
+          </div>
+        </div>
+        <p id="healthSummary" class="mb-sm">Connect keyboard to inspect switch health.</p>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Key</th>
+              <th>Matrix [Row, Col]</th>
+              <th>Sub-25 ms Chatter Events</th>
+              <th>Assessment</th>
+            </tr>
+          </thead>
+          <tbody id="healthBody">
+            <tr><td colspan="4" class="muted center">No data yet</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>On-Board Hardware Shortcuts Cheat Sheet</h2>
+        <div class="shortcut-grid">
+          <div><code>Fn + S</code> — <strong>Hardware Safe Mode</strong> (persisted USB write-lock)</div>
+          <div><code>Fn + Backspace</code> (1.5 s) — <strong>Enter WB32 DFU</strong> (works in Safe Mode)</div>
+          <div><code>Fn + J</code> — Cycle Seascape Theme (Sunset / Night / Dawn)</div>
+          <div><code>Fn + R</code> — Toggle Gentle Rain in Seascape</div>
+          <div><code>Fn + Tab</code> (hold) — Live Typing WPM Bar (1–0)</div>
+          <div><code>Fn + Esc</code> (hold) — Live Battery % Bar (1–0)</div>
+          <div><code>Fn + V</code> — Cycle Debounce Timing (5 / 3 / 8 ms)</div>
+          <div><code>Fn + C</code> — Toggle Debounce Mode (Asym Moonstone / Sym Eager)</div>
+          <div><code>Fn + Z</code> / <code>Fn + X</code> — 3-Mode SOCD (Game Mode only)</div>
+          <div><code>Fn + L</code> — Layer Lock (60 s idle auto-unlock)</div>
+          <div><code>Fn + F4 / F5 / F6</code> — RAM Dynamic Macro Rec / Play / Stop</div>
+          <div><code>Fn + Home</code> — Soft RGB Off (indicators stay alive)</div>
+          <div><code>Home</code> / <code>Home + End</code> — Arm CS2 Trainer / Tactical HUD (Game)</div>
+          <div><code>Fn + Del</code> (3.0 s) — Factory EEPROM Reset (<code>EE_CLR</code>)</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: WB32 WEBUSBS FLASHER -->
+    <section id="tab-flasher" class="panel" role="tabpanel">
+      <div class="banner banner-warn mb-md">
+        <strong>STRICT PRE-FLASH SAFETY NOTICE:</strong>
+        Only flash a verified <strong>Dark Project ALU81A Terra Nova V1 (ANSI 81-key · WB32FQ95 · DFU <code>0x342D:0xDFA0</code>)</strong>.
+        This WebUSB flasher verifies the WB32 Chip ID (<code>0x2980</code>), validates Cortex-M3 vectors, never touches Option Bytes,
+        and byte-for-byte verifies every 256-byte page before sending a separate Reset command.
+        <br />
+        <span class="muted">
+          Windows note: If WebUSB cannot claim DFU <code>0x342D:0xDFA0</code>, bind <strong>WinUSB</strong> via
+          <a href="https://zadig.akeo.ie/" target="_blank" rel="noopener">Zadig</a>.
+          Linux note: Install <a href="https://github.com/justadudeinbulgaria/dark-project-alu81a-terra-nova-firmware/blob/main/host/99-terra-nova.rules" target="_blank" rel="noopener"><code>99-terra-nova.rules</code></a>.
+        </span>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2>1. Enter &amp; Connect WB32 ROM DFU</h2>
+          <ol class="steps-list">
+            <li>Hold <strong><code>Fn + Backspace</code> for 1.5 s</strong> (or unplug USB-C and replug while holding <strong><code>Esc</code></strong>).</li>
+            <li>Click <strong>Connect DFU Device</strong> and pick <code>WB Device in DFU Mode (0x342D:0xDFA0)</code>.</li>
+            <li>Click <strong>Backup Current Flash (128 KB)</strong> to save a local recovery copy first.</li>
+          </ol>
+          <div class="row wrap gap-sm mt-sm">
+            <button id="btnConnectDfu" class="btn btn-accent">Connect DFU Device (WebUSB)</button>
+            <button id="btnBackupDfu" class="btn" disabled>Backup Current Flash (128 KB)</button>
+            <button id="btnResetDfu" class="btn" disabled>Reset DFU Only</button>
+          </div>
+          <p id="dfuInfo" class="mono muted mt-sm">DFU status: Not connected</p>
+        </div>
+
+        <div class="card">
+          <h2>2. Select &amp; Validate Firmware (.bin)</h2>
+          <div class="row wrap gap-sm mb-sm">
+            <button id="btnLoadOfficial" class="btn btn-accent">Load Bundled v1.0.0 Firmware</button>
+            <label class="btn file-btn">
+              Choose Custom .bin
+              <input type="file" id="fwFileInput" accept=".bin" hidden />
+            </label>
+          </div>
+          <p id="fwSource" class="muted">Loading bundled verified firmware...</p>
+          <p id="fwValid" class="mt-xs">Waiting for firmware binary...</p>
+          <p id="fwSha" class="mono muted mt-xs">SHA-256: --</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>3. Flash &amp; Verify Firmware</h2>
+        <label class="toggle-wrap mb-sm">
+          <input type="checkbox" id="chkModelConfirm" />
+          <span><strong>I confirm my keyboard is a Dark Project ALU81A Terra Nova V1 ANSI (WB32FQ95, <code>0x342D:0xDFA0</code>) and I will not unplug USB-C during flashing.</strong></span>
+        </label>
+        <div class="row wrap gap-sm mb-sm">
+          <button id="btnFlashDfu" class="btn btn-danger" disabled>Flash Firmware &amp; Verify (Per-Page Readback + Reset)</button>
+          <span id="flashPct" class="mono muted">0%</span>
+        </div>
+        <div class="bar mb-sm"><div id="flashBar" class="bar-fill bar-cyan"></div></div>
+        <pre id="flashLog" class="console" aria-live="polite">Ready. Put keyboard in DFU mode and click "Connect DFU Device (WebUSB)".</pre>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <div>
+        <span id="statusMsg">Ready.</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/justadudeinbulgaria/dark-project-alu81a-terra-nova-firmware" target="_blank" rel="noopener">GitHub Repo</a>
+        ·
+        <a href="https://github.com/justadudeinbulgaria/dark-project-alu81a-terra-nova-firmware/releases" target="_blank" rel="noopener">Releases &amp; Desktop Qt6 App</a>
+        ·
+        <a href="https://github.com/justadudeinbulgaria/dark-project-alu81a-terra-nova-firmware/blob/main/LICENSE" target="_blank" rel="noopener">GPL-2.0-or-later</a>
+        ·
+        <a href="https://github.com/justadudeinbulgaria/dark-project-alu81a-terra-nova-firmware/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">Attributions (QMK, Vial, Westberry WB32 DFU)</a>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="assets/app.js"></script>
+</body>
+</html>

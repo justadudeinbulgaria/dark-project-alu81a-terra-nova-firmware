@@ -10,7 +10,12 @@
 >
 > **DO NOT flash this onto ISO variants, V2 / newer PCB revisions, different MCUs, or any other Dark Project keyboard.** Always verify your DFU VID:PID (`0x342D:0xDFA0`) and back up your stock flash first!
 
-Unofficial, open-source community **QMK / Vial** firmware and cross-platform **Qt6 (`PySide6` / `PyQt6`)** desktop Control Center & WB32 DFU Flasher for **macOS, Windows, and Linux**.
+Unofficial, open-source community **QMK / Vial** firmware, **Browser WebHID Configurator & WebUSB WB32 Flasher**, and cross-platform **Qt6 (`PySide6` / `PyQt6`)** desktop Control Center for **macOS, Windows, and Linux**.
+
+> [!TIP]
+> **Live Web Configurator & WB32 WebUSB Flasher (No Install Needed — Chrome / Edge / Brave / Opera):**
+> **https://justadudeinbulgaria.github.io/dark-project-alu81a-terra-nova-firmware/**
+> Configure Seascape themes, Rain, Alerts, Debounce, Game-Mode SOCD, CS2 Movement Trainer telemetry, Switch Health, and back up or flash WB32FQ95 firmware directly from your browser!
 
 ---
 
