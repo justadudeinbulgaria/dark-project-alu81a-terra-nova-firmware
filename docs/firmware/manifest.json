@@ -1,0 +1,25 @@
+{
+  "model": "Dark Project ALU81A Terra Nova (V1, ANSI 81-key, Westberry Tech WB32FQ95)",
+  "usb_vid_pid": "0x342D:0xE40B",
+  "dfu_vid_pid": "0x342D:0xDFA0",
+  "releases": [
+    {
+      "tag": "v1.1.0",
+      "date": "2026-12-05",
+      "latest": true,
+      "path": "firmware/releases/v1.1.0/darkproject_terra_nova_vial.bin",
+      "size": 70520,
+      "sha256": "b04b2daa4805d77a4e374ea064dafdf2a3ad1ecdeb8c504d5d5f36aa3ab941b6",
+      "notes": "4th Live Custom Seascape Theme Slot (0x0B), Audio-Reactive Wave Impulse (0x0C), UART wireless smsg infinite-retry wedge fix, Interactive 81-Key Visual Map & NKRO/SOCD Tester, single-threaded Qt6 HID daemon."
+    },
+    {
+      "tag": "v1.0.0",
+      "date": "2026-12-05",
+      "latest": false,
+      "path": "firmware/releases/v1.0.0/darkproject_terra_nova_vial.bin",
+      "size": 69724,
+      "sha256": "8993b637114afdb3dad8cccb374d568f01e863140569ced1a78b9b76a654b7b5",
+      "notes": "Initial open-source release: Hardware Safe Mode (Fn+S), permanent Standard-Mode SOCD lock, sparse bitmask debounce, switch chatter monitor, WPM bar, Kanagawa Living Seascape (Sunset/Night/Dawn + Rain), CS2 Trainer & GSI."
+    }
+  ]
+}

@@ -9,7 +9,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host"))
 
+import terra_nova_gui  # noqa: E402
 from terra_nova_gui import (  # noqa: E402
+    TERRA_NOVA_81_LAYOUT,
+    BackgroundDaemonController,
     find_default_firmware_bin,
     parse_dfu_list_output,
     validate_wb32_firmware_binary,
@@ -88,4 +91,46 @@ def test_os_platform_helpers():
     assert "342d" in os_platform.LINUX_UDEV_RULES and "dfa0" in os_platform.LINUX_UDEV_RULES
     ok, hint = os_platform.check_os_hid_permissions()
     assert isinstance(ok, bool) and len(hint) > 0
+
+
+def test_visual_layout_has_all_81_keys_and_daemon_uses_dispatch(monkeypatch):
+    import threading
+
+    assert len(TERRA_NOVA_81_LAYOUT) == 81
+    coords = {(r, c) for r, c, *_ in TERRA_NOVA_81_LAYOUT}
+    assert len(coords) == 81
+
+    monkeypatch.setattr(terra_nova_gui, "get_foreground_app", lambda: "Code")
+    dispatched: list[str] = []
+    seen_theme = threading.Event()
+
+    class FakeClient:
+        def set_app_layer(self, _l):
+            dispatched.append("layer")
+            return True
+
+        def set_theme(self, _t):
+            dispatched.append("theme")
+            seen_theme.set()
+            return True
+
+        def set_tactical(self, *_a, **_kw):
+            dispatched.append("tactical")
+            return True
+
+    fake = FakeClient()
+    d = BackgroundDaemonController(
+        dispatch_hid=lambda fn: fn(fake),
+        config_path=None,
+        gsi_port=None,
+        auto_theme=True,
+        on_log=lambda _m: None,
+    )
+    d.start()
+    assert seen_theme.wait(timeout=2.0), f"Expected theme dispatch, got {dispatched}"
+    d.stop()
+    if d._thread is not None:
+        d._thread.join(timeout=2.0)
+    assert "layer" in dispatched and "theme" in dispatched
+
 

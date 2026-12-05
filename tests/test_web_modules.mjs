@@ -6,6 +6,7 @@
  */
 
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,7 +30,12 @@ import {
   validateWb32Binary,
 } from "../docs/assets/wb32_dfu.js";
 import {
+  CMD_AUDIO_PULSE,
+  CMD_SET_CUSTOM_THEME,
+  CUSTOM_THEME_PRESETS,
   VENDOR_PREFIX,
+  buildAudioPulsePacket,
+  buildSetCustomThemePacket,
   buildSetRuntimeFlagsPacket,
   buildSetTacticalPacket,
   buildSetThemePacket,
@@ -38,6 +44,7 @@ import {
   parseTrainerStatsReply,
   themeForHour,
 } from "../docs/assets/terranova_hid.js";
+import { FN_MAP, TERRA_NOVA_81_LAYOUT } from "../docs/assets/keyboard_map.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -231,6 +238,59 @@ function makeBin(msp, reset, size = 8192) {
   assert.equal(mt.strafePerfPct, 80);
   assert.equal(mt.strafeAvgGapMs, 12);
   assert.equal(mt.bhopBestStreak, 3);
+
+  // Custom Seascape Theme (0xFC 0x0B)
+  const pct = buildSetCustomThemePacket(CUSTOM_THEME_PRESETS.synthwave, true);
+  assert.equal(pct.byteLength, 32);
+  assert.equal(pct[0], VENDOR_PREFIX);
+  assert.equal(pct[1], CMD_SET_CUSTOM_THEME);
+  assert.equal(pct[2], 1);
+  assert.deepEqual(Array.from(pct.subarray(3, 6)), CUSTOM_THEME_PRESETS.synthwave.sun);
+  assert.deepEqual(Array.from(pct.subarray(21, 24)), CUSTOM_THEME_PRESETS.synthwave.glint);
+
+  // Audio-Reactive Wave Impulse (0xFC 0x0C)
+  const pap = buildAudioPulsePacket(210, true, 7);
+  assert.equal(pap.byteLength, 32);
+  assert.deepEqual(Array.from(pap.subarray(0, 5)), [VENDOR_PREFIX, CMD_AUDIO_PULSE, 210, 1, 7]);
+  const papWild = buildAudioPulsePacket(300, false, 99);
+  assert.deepEqual(Array.from(papWild.subarray(0, 5)), [VENDOR_PREFIX, CMD_AUDIO_PULSE, 255, 0, 0xff]);
 }
 
-console.log("test_web_modules: ALL WB32 WebUSB DFU & WebHID TESTS PASSED!");
+// 6. 81-key Visual Map layout & FN_MAP integrity
+{
+  assert.equal(TERRA_NOVA_81_LAYOUT.length, 81, "Terra Nova ANSI layout must have exactly 81 keys");
+  const seen = new Set();
+  for (const [r, c, label, x, y, w] of TERRA_NOVA_81_LAYOUT) {
+    assert.ok(r >= 0 && r < 6, `Invalid row ${r} on ${label}`);
+    assert.ok(c >= 0 && c < 15, `Invalid col ${c} on ${label}`);
+    assert.ok(x >= 0 && x + w <= 16.01, `Key ${label} exceeds 16u width`);
+    assert.ok(y >= 0 && y < 6, `Invalid y ${y} on ${label}`);
+    const key = `${r},${c}`;
+    assert.equal(seen.has(key), false, `Duplicate matrix entry ${key}`);
+    seen.add(key);
+  }
+  for (const key of Object.keys(FN_MAP)) {
+    assert.equal(seen.has(key), true, `FN_MAP key ${key} missing from 81-key layout`);
+  }
+}
+
+// 7. Same-origin Release Version Picker manifest.json integrity (when present)
+{
+  const manifestPath = path.join(repoRoot, "docs", "firmware", "manifest.json");
+  if (fs.existsSync(manifestPath)) {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
+    assert.ok(Array.isArray(manifest.releases) && manifest.releases.length >= 2, "manifest.json must list releases");
+    for (const rel of manifest.releases) {
+      const binPath = path.join(repoRoot, "docs", rel.path);
+      assert.equal(fs.existsSync(binPath), true, `Missing release binary ${rel.path}`);
+      const buf = fs.readFileSync(binPath);
+      assert.equal(buf.byteLength, rel.size, `Size mismatch for ${rel.tag}`);
+      const sha = crypto.createHash("sha256").update(buf).digest("hex");
+      assert.equal(sha, rel.sha256, `SHA-256 mismatch for ${rel.tag}`);
+      const val = validateWb32Binary(new Uint8Array(buf));
+      assert.equal(val.valid, true, `${rel.tag} failed WB32 validation: ${val.message}`);
+    }
+  }
+}
+
+console.log("test_web_modules: ALL WB32 WebUSB DFU, WebHID, 81-Key Map & Manifest TESTS PASSED!");

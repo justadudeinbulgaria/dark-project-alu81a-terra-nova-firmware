@@ -19,6 +19,8 @@ enum tn_rawhid_cmd {
     TN_CMD_SET_THEME           = 0x08,
     TN_CMD_GET_HEALTH          = 0x09,
     TN_CMD_RESET_HEALTH        = 0x0A,
+    TN_CMD_SET_CUSTOM_THEME    = 0x0B,
+    TN_CMD_AUDIO_PULSE         = 0x0C,
 };
 
 typedef struct {

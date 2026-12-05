@@ -57,7 +57,7 @@
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="visuals" role="tab" aria-selected="true">Seascape &amp; Visuals</button>
       <button class="tab" data-tab="gaming" role="tab" aria-selected="false">Gaming, SOCD &amp; CS2 Trainer</button>
-      <button class="tab" data-tab="health" role="tab" aria-selected="false">Switch Health &amp; Shortcuts</button>
+      <button class="tab" data-tab="health" role="tab" aria-selected="false">Visual Map, Tester &amp; Health</button>
       <button class="tab" data-tab="flasher" role="tab" aria-selected="false">WB32 WebUSB Flasher</button>
     </nav>
 
@@ -69,12 +69,69 @@
           <button class="btn theme-btn" data-theme="0" data-theme-name="sunset">Sunset (Golden Esc Sun)</button>
           <button class="btn theme-btn" data-theme="1" data-theme-name="night">Moonlit Night (Stars + Aurora)</button>
           <button class="btn theme-btn" data-theme="2" data-theme-name="dawn">Sakura Dawn</button>
+          <button class="btn theme-btn" data-theme="3" data-theme-name="custom">Custom Slot</button>
           <button id="btnThemeAuto" class="btn">Auto by Local Time</button>
           <label class="toggle-wrap ml-auto">
             <input type="checkbox" id="chkRain" />
             <span>Gentle Rain (<code>Fn + R</code>)</span>
           </label>
         </div>
+      </div>
+
+      <div class="card">
+        <h2>Custom Seascape Theme Editor <span class="tag">Slot #4 · 0xFC 0x0B · RAM-only · JSON Shareable</span></h2>
+        <div class="row wrap gap-sm mb-sm">
+          <label class="num-field">
+            Preset
+            <select id="customPresetSelect" class="select-input">
+              <option value="bioluminescent">Bioluminescent Lagoon (Default)</option>
+              <option value="synthwave">Synthwave Horizon</option>
+              <option value="emerald_fjord">Emerald Fjord</option>
+              <option value="volcanic_ember">Volcanic Ember</option>
+              <option value="arctic_ice">Arctic Ice</option>
+            </select>
+          </label>
+          <button id="btnLoadPreset" class="btn btn-sm">Load Preset</button>
+          <button id="btnApplyCustom" class="btn btn-accent btn-sm">Apply Live (RAM)</button>
+          <button id="btnSaveCustomLocal" class="btn btn-sm">Save in Browser</button>
+          <button id="btnExportCustom" class="btn btn-sm">Export .json</button>
+          <label class="btn btn-sm file-btn">
+            Import .json
+            <input type="file" id="customThemeFile" accept=".json,application/json" hidden />
+          </label>
+        </div>
+        <div id="customPreviewBar" class="seascape-preview mb-sm" aria-label="Custom Seascape palette preview"></div>
+        <div class="swatch-grid">
+          <label class="color-swatch"><span>Sun / Esc</span><input type="color" id="ctSun" value="#50ffeb" /></label>
+          <label class="color-swatch"><span>Sky Left</span><input type="color" id="ctSkyLeft" value="#341860" /></label>
+          <label class="color-swatch"><span>Sky Right</span><input type="color" id="ctSkyRight" value="#0e1234" /></label>
+          <label class="color-swatch"><span>Cloud</span><input type="color" id="ctCloud" value="#a0f0ff" /></label>
+          <label class="color-swatch"><span>Ocean Crest</span><input type="color" id="ctOceanTop" value="#108aa8" /></label>
+          <label class="color-swatch"><span>Ocean Deep</span><input type="color" id="ctOceanDeep" value="#020e2a" /></label>
+          <label class="color-swatch"><span>Wave Glint</span><input type="color" id="ctGlint" value="#50ffd7" /></label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Audio-Reactive Seascape Wave Sync <span class="tag">Web Audio FFT · 0xFC 0x0C · 0 Extra MCU RAM</span></h2>
+        <div class="row wrap gap-sm mb-sm">
+          <button id="btnAudioMic" class="btn btn-accent">Start Mic Audio</button>
+          <button id="btnAudioTab" class="btn">Start Tab / System Audio</button>
+          <button id="btnAudioStop" class="btn" disabled>Stop</button>
+          <label class="num-field">
+            Sensitivity
+            <input type="range" id="audioSens" min="0.5" max="2.5" step="0.1" value="1.2" />
+            <span id="audioSensVal" class="mono">1.2×</span>
+          </label>
+          <span class="beat-pill ml-auto">
+            <span id="beatDot" class="beat-dot" aria-hidden="true"></span>
+            <span id="audioTelemetry" class="mono muted">Idle · 0 Hz</span>
+          </span>
+        </div>
+        <canvas id="audioCanvas" class="fft-canvas" width="640" height="72"></canvas>
+        <p class="muted mt-xs">
+          Sends real-time bass/sub-bass beat ripples (~16 Hz) directly into the Living Seascape shader over RawHID (no EEPROM wear; automatically pauses in Safe Mode or Game Mode).
+        </p>
       </div>
 
       <div class="card">
@@ -198,8 +255,36 @@
       </div>
     </section>
 
-    <!-- TAB 3: SWITCH HEALTH & SHORTCUTS -->
+    <!-- TAB 3: VISUAL MAP, KEY TESTER & SWITCH HEALTH -->
     <section id="tab-health" class="panel" role="tabpanel">
+      <div class="card">
+        <div class="row wrap mb-sm">
+          <h2 class="no-margin">Interactive 81-Key Terra Nova Visual Map <span class="tag">ANSI 6×15 · Live Explorer, Heatmap &amp; NKRO/SOCD Tester</span></h2>
+          <div class="row wrap gap-sm ml-auto">
+            <button class="btn btn-sm board-mode-btn is-active" data-board-mode="fn">_FN Explorer</button>
+            <button class="btn btn-sm board-mode-btn" data-board-mode="health">Switch Health Heatmap</button>
+            <button class="btn btn-sm board-mode-btn" data-board-mode="tester">Live Key / NKRO / SOCD Tester</button>
+          </div>
+        </div>
+        <div id="boardContainer" class="board-shell"></div>
+        <div id="boardInspect" class="board-inspect mono mt-sm">Hover or click any key to inspect its matrix [row, col], _FN shortcut, and switch chatter count.</div>
+        <div id="testerPanel" class="tester-strip hidden mt-sm">
+          <span class="pill" id="tstHeld">Held NKRO: 0</span>
+          <span class="pill" id="tstMax">Max NKRO: 0</span>
+          <span class="pill" id="tstCoverage">Tested: 0 / 81</span>
+          <span class="pill" id="tstInterval">Interval: --</span>
+          <span class="socd-live">
+            <span class="muted">SOCD Live:</span>
+            <span id="socdKeyA" class="socd-chip">A</span>
+            <span id="socdKeyD" class="socd-chip">D</span>
+            <span class="muted">/</span>
+            <span id="socdKeyW" class="socd-chip">W</span>
+            <span id="socdKeyS" class="socd-chip">S</span>
+          </span>
+          <button id="btnResetTester" class="btn btn-sm ml-auto">Reset Tester</button>
+        </div>
+      </div>
+
       <div class="card">
         <div class="row wrap mb-sm">
           <h2 class="no-margin">Per-Key Mechanical Chatter Monitor <span class="tag">sub-25 ms re-trigger detector</span></h2>
@@ -229,7 +314,7 @@
         <div class="shortcut-grid">
           <div><code>Fn + S</code> — <strong>Hardware Safe Mode</strong> (persisted USB write-lock)</div>
           <div><code>Fn + Backspace</code> (1.5 s) — <strong>Enter WB32 DFU</strong> (works in Safe Mode)</div>
-          <div><code>Fn + J</code> — Cycle Seascape Theme (Sunset / Night / Dawn)</div>
+          <div><code>Fn + J</code> — Cycle Seascape Theme (Sunset / Night / Dawn / Custom)</div>
           <div><code>Fn + R</code> — Toggle Gentle Rain in Seascape</div>
           <div><code>Fn + Tab</code> (hold) — Live Typing WPM Bar (1–0)</div>
           <div><code>Fn + Esc</code> (hold) — Live Battery % Bar (1–0)</div>
@@ -277,15 +362,19 @@
         </div>
 
         <div class="card">
-          <h2>2. Select &amp; Validate Firmware (.bin)</h2>
+          <h2>2. Select &amp; Validate Firmware (.bin) <span class="tag">Upgrade or Rollback · SHA-256 Verified</span></h2>
           <div class="row wrap gap-sm mb-sm">
-            <button id="btnLoadOfficial" class="btn btn-accent">Load Bundled v1.0.0 Firmware</button>
+            <select id="fwVersionSelect" class="select-input select-grow" aria-label="Official firmware release version">
+              <option value="">Loading official release manifest...</option>
+            </select>
+            <button id="btnLoadOfficial" class="btn btn-accent">Load Release</button>
             <label class="btn file-btn">
               Choose Custom .bin
               <input type="file" id="fwFileInput" accept=".bin" hidden />
             </label>
           </div>
-          <p id="fwSource" class="muted">Loading bundled verified firmware...</p>
+          <p id="fwReleaseNotes" class="muted mb-sm"></p>
+          <p id="fwSource" class="muted">Loading verified release manifest...</p>
           <p id="fwValid" class="mt-xs">Waiting for firmware binary...</p>
           <p id="fwSha" class="mono muted mt-xs">SHA-256: --</p>
         </div>

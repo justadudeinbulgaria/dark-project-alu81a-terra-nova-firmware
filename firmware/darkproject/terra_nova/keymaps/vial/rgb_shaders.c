@@ -128,9 +128,12 @@ static void tn_render_fn_mask(uint8_t led_min, uint8_t led_max, uint8_t bright) 
 
                 case TN_THEME_NEXT: {
                     tn_seascape_theme_t th = tn_get_seascape_theme();
-                    if (th == TN_THEME_NIGHT)     { cr = 160; cg = 195; cb = 255; } /* Moonlit silver-blue */
-                    else if (th == TN_THEME_DAWN) { cr = 255; cg = 130; cb = 180; } /* Sakura pink */
-                    else                          { cr = 255; cg = 165; cb = 40;  } /* Sunset gold */
+                    if (th == TN_THEME_NIGHT)       { cr = 160; cg = 195; cb = 255; } /* Moonlit silver-blue */
+                    else if (th == TN_THEME_DAWN)   { cr = 255; cg = 130; cb = 180; } /* Sakura pink */
+                    else if (th == TN_THEME_CUSTOM) {
+                        const tn_custom_theme_t *ct = tn_get_custom_theme();
+                        cr = ct->sun[0]; cg = ct->sun[1]; cb = ct->sun[2];
+                    } else                          { cr = 255; cg = 165; cb = 40;  } /* Sunset gold */
                 } break;
                 case TN_RAIN_TOG:
                     if (tn_is_rain_enabled()) { cr = 80; cg = 195; cb = 255; }

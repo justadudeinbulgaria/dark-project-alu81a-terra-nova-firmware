@@ -3,6 +3,7 @@ vial-qmk/
 .venv/
 .toolchain/
 .superpowers/
+.build_tests/
 __pycache__/
 *.pyc
 *.bin
@@ -15,6 +16,7 @@ __pycache__/
 !prebuilt/darkproject_terra_nova_vial.bin
 !prebuilt/darkproject_terra_nova_vial.hex
 !docs/firmware/darkproject_terra_nova_vial.bin
+!docs/firmware/releases/*/*.bin
 
 # Keep raw personal/proprietary stock flash dumps local (checksums stay tracked)
 backups/stock_backup.bin

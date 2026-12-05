@@ -33,19 +33,28 @@ echo "==> Compiling darkproject/terra_nova:vial ..."
 make -C "$VIAL_QMK_DIR" darkproject/terra_nova:vial SKIP_GIT=yes -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 
 echo "==> Running C host unit tests ..."
+TEST_BIN_DIR="$REPO_ROOT/.build_tests"
+mkdir -p "$TEST_BIN_DIR"
 cc -std=c11 -Wall -Wextra -Werror -I"$REPO_ROOT/firmware/darkproject/terra_nova/keymaps/vial" \
-    "$REPO_ROOT/tests/test_bloom_filter.c" -o /tmp/tn_test_bloom && /tmp/tn_test_bloom
+    "$REPO_ROOT/tests/test_bloom_filter.c" -o "$TEST_BIN_DIR/tn_test_bloom" && "$TEST_BIN_DIR/tn_test_bloom"
 cc -std=c11 -Wall -Wextra -Werror -I"$REPO_ROOT/firmware/darkproject/terra_nova/keymaps/vial" \
-    "$REPO_ROOT/tests/test_socd.c" "$REPO_ROOT/firmware/darkproject/terra_nova/keymaps/vial/socd.c" -o /tmp/tn_test_socd && /tmp/tn_test_socd
+    "$REPO_ROOT/tests/test_socd.c" "$REPO_ROOT/firmware/darkproject/terra_nova/keymaps/vial/socd.c" -o "$TEST_BIN_DIR/tn_test_socd" && "$TEST_BIN_DIR/tn_test_socd"
 cc -std=c11 -Wall -Wextra -Werror -I"$REPO_ROOT/firmware/darkproject/terra_nova/keymaps/vial" \
-    "$REPO_ROOT/tests/test_movement_trainer.c" "$REPO_ROOT/firmware/darkproject/terra_nova/keymaps/vial/movement_trainer.c" -o /tmp/tn_test_mt && /tmp/tn_test_mt
+    "$REPO_ROOT/tests/test_movement_trainer.c" "$REPO_ROOT/firmware/darkproject/terra_nova/keymaps/vial/movement_trainer.c" -o "$TEST_BIN_DIR/tn_test_mt" && "$TEST_BIN_DIR/tn_test_mt"
 cc -std=c11 -Wall -Wextra -Werror -I"$REPO_ROOT/firmware/darkproject/terra_nova/keymaps/vial" \
-    "$REPO_ROOT/tests/test_debounce.c" -o /tmp/tn_test_deb && /tmp/tn_test_deb
+    "$REPO_ROOT/tests/test_debounce.c" -o "$TEST_BIN_DIR/tn_test_deb" && "$TEST_BIN_DIR/tn_test_deb"
 cc -std=c11 -Wall -Wextra -Werror -I"$REPO_ROOT/firmware/westberry/wireless" \
-    "$REPO_ROOT/tests/test_wls_nkro_opt.c" -o /tmp/tn_test_wls && /tmp/tn_test_wls
+    "$REPO_ROOT/tests/test_wls_nkro_opt.c" -o "$TEST_BIN_DIR/tn_test_wls" && "$TEST_BIN_DIR/tn_test_wls"
+cc -std=c11 -Wall -Wextra -Werror \
+    "$REPO_ROOT/tests/test_smsg_retry.c" -o "$TEST_BIN_DIR/tn_test_smsg_retry" && "$TEST_BIN_DIR/tn_test_smsg_retry"
 
 echo "==> Running Python unit tests ..."
 "$PYTHON" -m pytest -q "$REPO_ROOT/tools/test_safety_audit.py" "$REPO_ROOT/tests/test_rawhid_protocol.py" "$REPO_ROOT/tests/test_gui_flasher.py"
+
+if command -v node >/dev/null 2>&1; then
+    echo "==> Running JS WebUSB/WebHID unit tests ..."
+    node "$REPO_ROOT/tests/test_web_modules.mjs"
+fi
 
 echo "==> Running static anti-brick safety audit ..."
 "$PYTHON" "$REPO_ROOT/tools/safety_audit.py" \

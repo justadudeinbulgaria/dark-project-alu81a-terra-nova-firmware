@@ -271,6 +271,33 @@ bool rawhid_vendor_handle(uint8_t *data, uint8_t length) {
             return true;
         }
 
+        case TN_CMD_SET_CUSTOM_THEME: {
+            if (length < 24) {
+                return false;
+            }
+            tn_custom_theme_t cfg;
+            bool              apply_now = (data[2] != 0U);
+            memcpy(cfg.sun,        &data[3],  3);
+            memcpy(cfg.sky_left,   &data[6],  3);
+            memcpy(cfg.sky_right,  &data[9],  3);
+            memcpy(cfg.cloud,      &data[12], 3);
+            memcpy(cfg.ocean_top,  &data[15], 3);
+            memcpy(cfg.ocean_deep, &data[18], 3);
+            memcpy(cfg.glint,      &data[21], 3);
+            tn_set_custom_theme(&cfg, apply_now);
+            data[2] = (uint8_t)tn_get_seascape_theme();
+            return true;
+        }
+
+        case TN_CMD_AUDIO_PULSE: {
+            if (length < 5) {
+                return false;
+            }
+            kanagawa_inject_audio(data[2], data[3] != 0U, data[4]);
+            data[2] = 1;
+            return true;
+        }
+
         default:
             return false;
     }

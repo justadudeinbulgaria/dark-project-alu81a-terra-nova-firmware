@@ -55,10 +55,21 @@ enum tn_keycodes {
 /* Switchable Normal Mode Living Seascape themes (RAM-only) */
 typedef enum {
     TN_THEME_SUNSET = 0, /* Golden Esc sun, apricot/coral/plum sky, golden ocean reflections */
-    TN_THEME_NIGHT  = 1, /* Silver Esc moon, starry midnight sky, silver moonlight reflections */
+    TN_THEME_NIGHT  = 1, /* Silver Esc moon, starry midnight sky + aurora, silver reflections */
     TN_THEME_DAWN   = 2, /* Rose-gold Esc dawn sun, sakura-pink/lavender sky, soft dawn ocean */
-    TN_THEME_COUNT  = 3,
+    TN_THEME_CUSTOM = 3, /* Live user-editable RAM palette via RawHID 0xFC 0x0B */
+    TN_THEME_COUNT  = 4,
 } tn_seascape_theme_t;
+
+typedef struct {
+    uint8_t sun[3];        /* Esc Sun/Moon RGB */
+    uint8_t sky_left[3];   /* Horizon sky RGB near Esc */
+    uint8_t sky_right[3];  /* Far-right sky RGB */
+    uint8_t cloud[3];      /* Cloud & leading rim RGB */
+    uint8_t ocean_top[3];  /* Upper ocean crest RGB */
+    uint8_t ocean_deep[3]; /* Abyssal ocean RGB */
+    uint8_t glint[3];      /* Solar/lunar water reflection RGB */
+} tn_custom_theme_t;
 
 /* Mode-exclusive dynamic RAM arena (loaded on demand when entering Normal vs Game Mode; zero malloc!) */
 #define SEA_MAX_WAVES    8U
@@ -170,6 +181,7 @@ extern uint8_t vis_active_slot;      /* Live CS2 weapon slot (1..5) */
 
 /* Defined inside rgb_matrix_user.inc when RGB_MATRIX_CUSTOM_USER is enabled */
 void kanagawa_inject_ripple(uint8_t row, uint8_t col, bool big_wave);
+void kanagawa_inject_audio(uint8_t energy, bool beat, uint8_t col_hint);
 void kanagawa_init_seascape_ram(tn_seascape_ram_t *sea);
 void kanagawa_wpm_tick(tn_seascape_ram_t *sea, uint32_t now);
 
@@ -206,8 +218,10 @@ uint8_t             tn_get_app_layer(void);
 void                tn_set_tactical_state(bool game_active, uint8_t active_slot, uint8_t c4_leds);
 void                tn_set_cs2_gsi_ext(uint8_t flags, uint8_t hp_pct, uint8_t flash_lvl);
 bool                tn_is_tactical_active(void);
-tn_seascape_theme_t tn_get_seascape_theme(void);
-void                tn_set_seascape_theme(uint8_t theme);
+tn_seascape_theme_t      tn_get_seascape_theme(void);
+void                     tn_set_seascape_theme(uint8_t theme);
+const tn_custom_theme_t *tn_get_custom_theme(void);
+void                     tn_set_custom_theme(const tn_custom_theme_t *cfg, bool apply_now);
 const socd_state_t *tn_get_socd_state(void);
 const mt_state_t   *tn_get_mt_state(void);
 void                tn_get_mt_session_stats(mt_session_stats_t *out);

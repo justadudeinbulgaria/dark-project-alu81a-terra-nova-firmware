@@ -155,6 +155,38 @@ void kanagawa_inject_ripple(uint8_t row, uint8_t col, bool big_wave) {
     }
 }
 
+/* Optional host audio-reactive impulse via RawHID 0xFC 0x0C (zero extra SRAM, 0 cycles in Game Mode) */
+void kanagawa_inject_audio(uint8_t energy, bool beat, uint8_t col_hint) {
+    if (g_tn_ram_owner != TN_RAM_SEASCAPE || tn_is_rgb_user_off()) {
+        return;
+    }
+    tn_seascape_ram_t *sea = &g_tn_mode_ram.sea;
+    uint32_t           now = timer_read32();
+
+    uint16_t target_e = (uint16_t)energy * 5U;
+    if (target_e > 1400U) target_e = 1400U;
+    if (target_e > sea->typing_energy) {
+        sea->typing_energy = (uint16_t)((sea->typing_energy + target_e) >> 1);
+    }
+
+    uint8_t px = (col_hint < MATRIX_COLS) ? (uint8_t)(col_hint * 10U) : (uint8_t)((energy * 145U) >> 8);
+    if (px > 150U) px = 150U;
+
+    if (beat && timer_elapsed32(sea->big_wave_ts) >= 240U) {
+        sea->big_wave_ts = now;
+        int16_t amp      = (int16_t)(250 + ((int16_t)energy >> 1));
+        if (amp > 365) amp = 365;
+        sea_spawn_wave(sea, -240, 38, amp, 310, 500, 1);
+        sea_spawn_splash(sea, px, 20U, 230U);
+    } else if (energy >= 45U) {
+        int16_t start_x = (px > 75U) ? (int16_t)((int16_t)(px - 75U) * 16) : -120;
+        int16_t amp     = (int16_t)(115 + (energy >> 2));
+        if (amp > 215) amp = 215;
+        sea_spawn_wave(sea, start_x, 42, amp, 190, 290, 2);
+        sea_spawn_splash(sea, px, 30U, (uint8_t)(110U + (energy >> 1)));
+    }
+}
+
 static inline uint8_t tn_lerp_u8(uint8_t a, uint8_t b, uint8_t t) {
     return (uint8_t)(a + (((int16_t)(b - a) * t) >> 8));
 }
@@ -283,6 +315,16 @@ static inline void eval_sky_rgb(const tn_seascape_ram_t *sea, tn_seascape_theme_
                 sb = tn_lerp_u8(sb, 155U, at);
             }
         }
+    } else if (theme == TN_THEME_CUSTOM) {
+        const tn_custom_theme_t *ct = tn_get_custom_theme();
+        uint8_t                  t  = (uint8_t)(((uint16_t)px * 255U) / 150U);
+        sr = tn_lerp_u8(ct->sky_left[0], ct->sky_right[0], t);
+        sg = tn_lerp_u8(ct->sky_left[1], ct->sky_right[1], t);
+        sb = tn_lerp_u8(ct->sky_left[2], ct->sky_right[2], t);
+        rim_r = ct->cloud[0]; rim_g = ct->cloud[1]; rim_b = ct->cloud[2];
+        cld_r = (uint8_t)((ct->cloud[0] * 3U) >> 2);
+        cld_g = (uint8_t)((ct->cloud[1] * 3U) >> 2);
+        cld_b = (uint8_t)((ct->cloud[2] * 3U) >> 2);
     } else if (theme == TN_THEME_DAWN) {
         /* Sakura Dawn: rose-gold horizon near Esc -> soft sakura pink -> misty lavender */
         if (px < 75U) {
@@ -351,15 +393,26 @@ static inline void eval_ocean_rgb(const tn_seascape_ram_t *sea, tn_seascape_them
     int16_t shimmer = (int16_t)sin8((uint8_t)((px * 3U) - sea->chop_phase + (py * 4U))) - 128;
     uint8_t or, og, ob;
 
+    const tn_custom_theme_t *ct   = (theme == TN_THEME_CUSTOM) ? tn_get_custom_theme() : NULL;
+    uint8_t                  ot_r = ct ? ct->ocean_top[0]  : 12U;
+    uint8_t                  ot_g = ct ? ct->ocean_top[1]  : 62U;
+    uint8_t                  ot_b = ct ? ct->ocean_top[2]  : 118U;
+    uint8_t                  om_r = ct ? (uint8_t)((ct->ocean_top[0] + ct->ocean_deep[0]) >> 1) : 10U;
+    uint8_t                  om_g = ct ? (uint8_t)((ct->ocean_top[1] + ct->ocean_deep[1]) >> 1) : 44U;
+    uint8_t                  om_b = ct ? (uint8_t)((ct->ocean_top[2] + ct->ocean_deep[2]) >> 1) : 98U;
+    uint8_t                  od_r = ct ? ct->ocean_deep[0] : 3U;
+    uint8_t                  od_g = ct ? ct->ocean_deep[1] : 15U;
+    uint8_t                  od_b = ct ? ct->ocean_deep[2] : 52U;
+
     if (depth_q4 < 85) {
         int32_t foam32 = ((int32_t)(lift_q4 - 50) * 255) / 230;
         if (foam32 < 0)   foam32 = 0;
         if (foam32 > 255) foam32 = 255;
         uint8_t foam = (uint8_t)foam32;
 
-        uint8_t cr = tn_lerp_u8(12,  236, foam);
-        uint8_t cg = tn_lerp_u8(62,  248, foam);
-        uint8_t cb = tn_lerp_u8(118, 255, foam);
+        uint8_t cr = tn_lerp_u8(ot_r, 236, foam);
+        uint8_t cg = tn_lerp_u8(ot_g, 248, foam);
+        uint8_t cb = tn_lerp_u8(ot_b, 255, foam);
 
         if (depth_q4 <= 0) {
             or = cr;
@@ -367,29 +420,29 @@ static inline void eval_ocean_rgb(const tn_seascape_ram_t *sea, tn_seascape_them
             ob = cb;
         } else {
             uint8_t t = (uint8_t)(((uint16_t)depth_q4 * 255U) / 85U);
-            or = tn_lerp_u8(cr, 10, t);
-            og = tn_lerp_u8(cg, 44, t);
-            ob = tn_lerp_u8(cb, 98, t);
+            or = tn_lerp_u8(cr, om_r, t);
+            og = tn_lerp_u8(cg, om_g, t);
+            ob = tn_lerp_u8(cb, om_b, t);
         }
     } else if (depth_q4 < 250) {
         uint8_t t   = (uint8_t)(((uint16_t)(depth_q4 - 85) * 255U) / 165U);
-        uint8_t br  = tn_lerp_u8(10, 3,  t);
-        uint8_t bg  = tn_lerp_u8(44, 15, t);
-        uint8_t bb  = tn_lerp_u8(98, 52, t);
+        uint8_t br  = tn_lerp_u8(om_r, od_r, t);
+        uint8_t bg  = tn_lerp_u8(om_g, od_g, t);
+        uint8_t bb  = tn_lerp_u8(om_b, od_b, t);
         int16_t cur = (int16_t)(shimmer >> 4) + (int16_t)(sea->typing_energy >> 8);
         int16_t ng  = (int16_t)bg + (cur >> 1);
         int16_t nb  = (int16_t)bb + cur;
         or = br;
-        og = (ng < 6)  ? 6U  : ((ng > 90)  ? 90U  : (uint8_t)ng);
-        ob = (nb < 16) ? 16U : ((nb > 135) ? 135U : (uint8_t)nb);
+        og = (ng < 4)  ? 4U  : ((ng > 220) ? 220U : (uint8_t)ng);
+        ob = (nb < 10) ? 10U : ((nb > 240) ? 240U : (uint8_t)nb);
     } else {
         uint16_t d = (uint16_t)(depth_q4 - 250);
         if (d > 260U) d = 260U;
         uint8_t t  = (uint8_t)((d * 255U) / 260U);
-        or = tn_lerp_u8(3,  1,  t);
-        og = tn_lerp_u8(15, 5,  t);
-        int16_t nb = (int16_t)tn_lerp_u8(52, 20, t) + (shimmer >> 5);
-        ob = (nb < 10) ? 10U : (uint8_t)nb;
+        or = tn_lerp_u8(od_r, (uint8_t)(od_r >> 1), t);
+        og = tn_lerp_u8(od_g, (uint8_t)(od_g >> 1), t);
+        int16_t nb = (int16_t)tn_lerp_u8(od_b, (uint8_t)(od_b > 20U ? (od_b >> 1) : 12U), t) + (shimmer >> 5);
+        ob = (nb < 8) ? 8U : ((nb > 240) ? 240U : (uint8_t)nb);
     }
 
     /* Sun / Moon reflection path glittering on ocean directly under Esc (px <= 54) */
@@ -400,9 +453,9 @@ static inline void eval_ocean_rgb(const tn_seascape_ram_t *sea, tn_seascape_them
             uint16_t prox_d = (uint16_t)(220 - (depth_q4 < 0 ? 0 : depth_q4));
             uint16_t g_amt  = (uint16_t)(((uint32_t)(glint_wave - 155U) * prox_x * prox_d) / (100U * 54U * 2U));
             if (g_amt > 135U) g_amt = 135U;
-            uint8_t gr = (theme == TN_THEME_NIGHT) ? 210U : ((theme == TN_THEME_DAWN) ? 255U : 255U);
-            uint8_t gg = (theme == TN_THEME_NIGHT) ? 225U : ((theme == TN_THEME_DAWN) ? 190U : 178U);
-            uint8_t gb = (theme == TN_THEME_NIGHT) ? 255U : ((theme == TN_THEME_DAWN) ? 165U : 72U);
+            uint8_t gr = ct ? ct->glint[0] : ((theme == TN_THEME_NIGHT) ? 210U : 255U);
+            uint8_t gg = ct ? ct->glint[1] : ((theme == TN_THEME_NIGHT) ? 225U : ((theme == TN_THEME_DAWN) ? 190U : 178U));
+            uint8_t gb = ct ? ct->glint[2] : ((theme == TN_THEME_NIGHT) ? 255U : ((theme == TN_THEME_DAWN) ? 165U : 72U));
             or = tn_lerp_u8(or, gr, (uint8_t)g_amt);
             og = tn_lerp_u8(og, gg, (uint8_t)g_amt);
             ob = tn_lerp_u8(ob, gb, (uint8_t)g_amt);
@@ -449,7 +502,12 @@ static inline void render_seascape_led(const tn_seascape_ram_t *sea, tn_seascape
     if (row == 0 && col == 0) {
         uint8_t pulse = sin8(sea->sun_phase);
         uint8_t sr, sg, sb;
-        if (theme == TN_THEME_NIGHT) {
+        if (theme == TN_THEME_CUSTOM) {
+            const tn_custom_theme_t *ct = tn_get_custom_theme();
+            sr = tn_lerp_u8((uint8_t)((ct->sun[0] * 3U) >> 2), ct->sun[0], pulse);
+            sg = tn_lerp_u8((uint8_t)((ct->sun[1] * 3U) >> 2), ct->sun[1], pulse);
+            sb = tn_lerp_u8((uint8_t)((ct->sun[2] * 3U) >> 2), ct->sun[2], pulse);
+        } else if (theme == TN_THEME_NIGHT) {
             sr = tn_lerp_u8(195, 228, pulse);
             sg = tn_lerp_u8(210, 238, pulse);
             sb = tn_lerp_u8(240, 255, pulse);

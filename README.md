@@ -5,7 +5,7 @@
 >
 > This firmware is built **EXCLUSIVELY** for:
 > - **Keyboard Model:** **Dark Project ALU81A Terra Nova — V1 (ANSI 81-key, 6×15 matrix, g3ms Moonstone linear switches)**
-> - **MCU:** **Westberry Tech WB32FQ95** (ARM Cortex-M3, 36 KB SRAM, 256 KB internal Flash + 512 KB external SPI NOR)
+> - **MCU:** **Westberry Tech WB32FQ95** (ARM Cortex-M3, 36 KB physical SRAM / 28 KB linker-addressable below `0x20007000`, 256 KB internal Flash + 512 KB external SPI NOR)
 > - **USB Identifiers:** Normal / 2.4 GHz Dongle **`0x342D:0xE40B`** (RawHID `0xFF60`) · ROM DFU Bootloader **`0x342D:0xDFA0`**
 >
 > **DO NOT flash this onto ISO variants, V2 / newer PCB revisions, different MCUs, or any other Dark Project keyboard.** Always verify your DFU VID:PID (`0x342D:0xDFA0`) and back up your stock flash first!
@@ -15,14 +15,14 @@ Unofficial, open-source community **QMK / Vial** firmware, **Browser WebHID Conf
 > [!TIP]
 > **Live Web Configurator & WB32 WebUSB Flasher (No Install Needed — Chrome / Edge / Brave / Opera):**
 > **https://justadudeinbulgaria.github.io/dark-project-alu81a-terra-nova-firmware/**
-> Configure Seascape themes, Rain, Alerts, Debounce, Game-Mode SOCD, CS2 Movement Trainer telemetry, Switch Health, and back up or flash WB32FQ95 firmware directly from your browser!
+> Configure Seascape themes (including Live Custom Slot & Web Audio Beat Sync), Rain, Alerts, Debounce, Game-Mode SOCD, CS2 Movement Trainer telemetry, Interactive 81-Key Visual Map / NKRO / SOCD Tester & Switch Health, and upgrade/rollback WB32FQ95 firmware directly from your browser!
 
 ---
 
 ## Key Features
 
 ### Performance & Memory Architecture
-- **Dynamic Mode-Exclusive RAM Overlay (`union tn_mode_ram_t`)**: Standard Mode Seascape physics and Game Mode (SOCD + Win-Lock + CS2 Movement Trainer + GSI) share a single static RAM overlay loaded on demand when flipping the physical top-edge switch — zero `malloc`, zero fragmentation, and **0 CPU cycles** spent on the inactive mode (`5,284 B` free SRAM).
+- **Dynamic Mode-Exclusive RAM Overlay (`union tn_mode_ram_t`)**: Standard Mode Seascape physics and Game Mode (SOCD + Win-Lock + CS2 Movement Trainer + GSI) share a single static RAM overlay loaded on demand when flipping the physical top-edge switch — zero `malloc`, zero fragmentation, and **0 CPU cycles** spent on the inactive mode (`5,260 B` free SRAM).
 - **Partitioned 0 B-SRAM `.rodata` 128-bit Bloom Filters**: Rejects **100%** of normal typing keys (`< 0x7800`) in Standard Mode (~2 CPU cycles), **97%** of non-WASD/Space/Ctrl/Win basic keys in Game Mode (~6 cycles), and **84%** of quantum keys with **0% false negatives**.
 - **Sparse Bitmask Per-Key Debounce (`__builtin_ctz`)**: Iterates only active/bouncing matrix columns instead of scanning all 90 cells every cycle (~15–60× less debounce work). Includes **Auto Mode Debounce Profile** (**5 ms** `asym_eager_defer_pk` in Standard Mode for zero-chatter typing; **3 ms** in Game Mode), plus live **`Fn + V`** (`5 / 3 / 8 ms`) and **`Fn + C`** (`Asym` / `Sym Eager`) toggles.
 - **Per-Key Switch Health / Chatter Monitor (RAM-only)**: Automatically detects suspicious `< 25 ms` mechanical re-triggers per key so you can spot a degrading switch early (`terra_nova_ctl.py health` or Qt GUI *Switch Health* tab).
@@ -34,12 +34,18 @@ Unofficial, open-source community **QMK / Vial** firmware, **Browser WebHID Conf
   - **Physical DFU flashing still works anytime** (`Fn + Backspace` held 1.5 s, or replug USB-C holding `Esc`).
 
 ### Living Seascape Visuals (Standard Mode)
-- **3 RAM-Switchable Themes (`Fn + J`) with 350 ms Smooth Cross-Fade**:
+- **4 RAM-Switchable Themes (`Fn + J`) with 350 ms Smooth Cross-Fade**:
   - **Sunset**: Golden pulsing `Esc` sun, warm apricot/coral/plum sky, 3 parallax clouds, golden sun reflections on dark Prussian-blue waves.
   - **Moonlit Night**: Silver `Esc` moon, twinkling stars, subtle idle **Aurora Borealis** ribbons, silver moonlight glitter.
   - **Sakura Dawn**: Rose-gold dawn horizon, sakura-pink & lavender sky.
+  - **Custom Slot (`0xFC 0x0B`)**: 7 editable live colors (`sun`, `sky_left`, `sky_right`, `cloud`, `ocean_top`, `ocean_deep`, `glint`), 5 built-in presets (*Bioluminescent Lagoon*, *Synthwave*, *Emerald Fjord*, *Volcanic Ember*, *Arctic Ice*), and `.json` export/import shared between the Web App, Qt6 GUI, and CLI.
+- **Audio-Reactive Seascape Wave Sync (`0xFC 0x0C`)**: Zero extra MCU SRAM! The GitHub Pages Web App analyzes Microphone or Tab/System audio via Web Audio FFT and injects live bass/beat wave ripples directly into the Living Seascape shader (~16 Hz over RawHID, automatically paused in Safe Mode or Game Mode).
 - **Reactive Ocean & Gentle Rain (`Fn + R`)**: Small travelling waves & tactile keypress splashes (O(1) 16-bit column bitmask) on typing, towering whitecap Great Waves on `Space` or fast typing, plus optional falling rain droplets (`Fn + R`).
 - **Live Typing WPM Bar (`Fn + Tab` hold)**: Rolling 6-second WPM bar across `1–0` (10–100+ WPM, color-graded cyan → emerald → gold → magenta) stored inside the Seascape RAM overlay (0 B in Game Mode).
+
+### Interactive 81-Key Visual Map, Key Tester & Release Version Picker
+- **Interactive 81-Key Visual Map** (Web App & Qt6 GUI): Full ANSI 6×15 board with **`_FN` Layer Explorer** (matching real firmware LED colors), live **Switch Health Chatter Heatmap**, and (in the Web App) **Live Key / NKRO / SOCD / Rapid-Interval Tester**.
+- **WebUSB Flasher Release Version Picker**: Switch between verified official firmware releases (upgrade to latest or roll back to `v1.0.0`) with automatic same-origin SHA-256 verification against [`docs/firmware/manifest.json`](docs/firmware/manifest.json).
 
 ### Competitive / CS2 & Movement Trainer (Game Mode — Physical Top-Edge Switch)
 - **SOCD Permanently Disabled in Standard Mode**: Active **only** in Game Mode (`Fn + Z` for `A+D`, `Fn + X` for `W+S`), cycling **OFF → Neutral (CS2/Valve-legal default) → Last-Input (Snap-Tap)**.
@@ -50,7 +56,7 @@ Unofficial, open-source community **QMK / Vial** firmware, **Browser WebHID Conf
 
 ### Vial, Productivity & Wireless QoL
 - **Expanded External SPI NOR EEPROM**: **10 dynamic layers** (`_WIN`, `_MAC`, `_GAME`, `_FN`, `_USER0.._USER5`), **32 Vial macros (~5.1 KB)**, **32 Tap Dance / Combos / Key Overrides** (`Shift + Backspace = Delete` seeded in slot 0), **Caps Word**, **Repeat Key**, **Chordal Hold**, **Layer Lock (`Fn + L`, 60 s auto-unlock)**, and **On-the-Fly RAM Dynamic Macros (`Fn + F4 / F5 / F6`)**.
-- **Smart Battery & Wireless**: Auto ~60% brightness on battery, **Eco Step (`<= 25%` unplugged: ~40% + 30 FPS)**, **3 s smooth fade-out** before Stage 1 wireless idle sleep (2 min, zero dropped first keypress), **0.8 s radio switch confirmation pulse**, **0.6 s `F1–F6` app-layer badge**, **100% charge-complete emerald wave**, and `<= 15%` low-battery red pulse on `1`.
+- **Smart Battery & Wireless**: Auto ~60% brightness on battery, **Eco Step (`<= 25%` unplugged: ~40% + 30 FPS)**, **3 s smooth fade-out** before Stage 1 wireless idle sleep (2 min, zero dropped first keypress), **0.8 s radio switch confirmation pulse**, **0.6 s `F1–F6` app-layer badge**, **100% charge-complete emerald wave**, `<= 15%` low-battery red pulse on `1`, and a fix for the upstream Westberry wireless UART `smsg` infinite-retry ring-buffer wedge (`module.c`).
 
 ---
 
@@ -59,7 +65,7 @@ Unofficial, open-source community **QMK / Vial** firmware, **Browser WebHID Conf
 | Shortcut | Action |
 |---|---|
 | **`Fn + S`** | **Toggle Hardware Safe Mode** (persisted USB write-lock; emerald pulse = ON, amber = OFF) |
-| **`Fn + J`** | Cycle Seascape theme (**Sunset → Moonlit Night → Sakura Dawn**) |
+| **`Fn + J`** | Cycle Seascape theme (**Sunset → Moonlit Night → Sakura Dawn → Custom**) |
 | **`Fn + R`** | Toggle **Gentle Rain** droplets in Seascape |
 | **`Fn + Tab`** (hold) | Show live **Typing WPM Bar** across `1–0` |
 | **`Fn + Esc`** (hold) | Show live **Battery % Bar** across `1–0` (with charging breath) |
@@ -128,7 +134,7 @@ python3 -m venv .venv
 python3 host/terra_nova_gui.py
 ```
 
-*(Headless CLI is also available via `python3 host/terra_nova_ctl.py --help` — supports `status`, `theme`, `flags`, `health`, `trainer-stats`, `trainer-live`, `tactical`, `alert`, `layer`, and `daemon`.)*
+*(Headless CLI is also available via `python3 host/terra_nova_ctl.py --help` — supports `status`, `theme`, `custom-theme`, `audio-pulse`, `flags`, `health`, `trainer-stats`, `trainer-live`, `tactical`, `alert`, `layer`, and `daemon`.)*
 
 ---
 

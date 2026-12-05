@@ -9,10 +9,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host"))
 
 from terra_nova_ctl import (  # noqa: E402
+    CUSTOM_THEME_PRESETS,
     TACTICAL_PREFIX,
     VENDOR_PREFIX,
     CS2GsiTracker,
     TerraNovaHID,
+    build_audio_pulse_packet,
     build_get_health_packet,
     build_get_status_packet,
     build_get_trainer_stats_packet,
@@ -20,6 +22,7 @@ from terra_nova_ctl import (  # noqa: E402
     build_reset_trainer_stats_packet,
     build_set_alert_packet,
     build_set_app_layer_packet,
+    build_set_custom_theme_packet,
     build_set_runtime_flags_packet,
     build_set_tactical_packet,
     build_set_theme_packet,
@@ -303,3 +306,19 @@ def test_v3_status_health_report_and_cs2_kit_kill_pulse():
     tr.update({"player": {"state": {"health": 100, "defusekit": True, "round_kills": 1}}}, now=2.0)
     assert tr.consume_kill_pulse() is True
     assert tr.consume_kill_pulse() is False
+
+
+def test_custom_theme_and_audio_pulse_packets():
+    assert build_set_theme_packet("custom")[:3] == bytes([0xFC, 0x08, 3])
+    pal = CUSTOM_THEME_PRESETS["synthwave"]
+    p_ct = build_set_custom_theme_packet(pal, apply_now=True)
+    assert len(p_ct) == 32
+    assert p_ct[:3] == bytes([0xFC, 0x0B, 1])
+    assert tuple(p_ct[3:6]) == pal["sun"]
+    assert tuple(p_ct[21:24]) == pal["glint"]
+
+    p_aud = build_audio_pulse_packet(210, beat=True, col_hint=7)
+    assert len(p_aud) == 32
+    assert p_aud[:5] == bytes([0xFC, 0x0C, 210, 1, 7])
+    assert build_audio_pulse_packet(120, beat=False)[:5] == bytes([0xFC, 0x0C, 120, 0, 0xFF])
+

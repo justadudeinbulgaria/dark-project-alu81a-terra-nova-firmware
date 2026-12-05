@@ -20,6 +20,8 @@ export const CMD_RESET_TRAINER_STATS = 0x07;
 export const CMD_SET_THEME = 0x08;
 export const CMD_GET_HEALTH = 0x09;
 export const CMD_RESET_HEALTH = 0x0a;
+export const CMD_SET_CUSTOM_THEME = 0x0b;
+export const CMD_AUDIO_PULSE = 0x0c;
 
 export const DEV_NAMES = {
   0: "USB",
@@ -32,8 +34,56 @@ export const DEV_NAMES = {
 };
 
 export const SOCD_MODE_NAMES = { 0: "OFF", 1: "NEUTRAL", 2: "LAST" };
-export const THEME_NAMES = { 0: "sunset", 1: "night", 2: "dawn" };
-export const THEME_IDS = { sunset: 0, night: 1, dawn: 2 };
+export const THEME_NAMES = { 0: "sunset", 1: "night", 2: "dawn", 3: "custom" };
+export const THEME_IDS = { sunset: 0, night: 1, dawn: 2, custom: 3 };
+
+export const CUSTOM_THEME_PRESETS = {
+  bioluminescent: {
+    sun: [80, 255, 235],
+    sky_left: [52, 24, 96],
+    sky_right: [14, 18, 52],
+    cloud: [160, 240, 255],
+    ocean_top: [16, 138, 168],
+    ocean_deep: [2, 14, 42],
+    glint: [80, 255, 215],
+  },
+  synthwave: {
+    sun: [255, 195, 30],
+    sky_left: [195, 32, 120],
+    sky_right: [36, 14, 92],
+    cloud: [255, 140, 235],
+    ocean_top: [16, 175, 215],
+    ocean_deep: [18, 6, 48],
+    glint: [255, 80, 190],
+  },
+  emerald_fjord: {
+    sun: [180, 255, 215],
+    sky_left: [16, 86, 74],
+    sky_right: [10, 24, 42],
+    cloud: [140, 245, 200],
+    ocean_top: [14, 120, 110],
+    ocean_deep: [2, 20, 28],
+    glint: [105, 255, 180],
+  },
+  volcanic_ember: {
+    sun: [255, 125, 20],
+    sky_left: [140, 26, 18],
+    sky_right: [32, 10, 22],
+    cloud: [255, 175, 110],
+    ocean_top: [165, 48, 22],
+    ocean_deep: [26, 6, 10],
+    glint: [255, 190, 50],
+  },
+  arctic_ice: {
+    sun: [235, 248, 255],
+    sky_left: [58, 115, 165],
+    sky_right: [18, 34, 68],
+    cloud: [225, 242, 255],
+    ocean_top: [36, 145, 210],
+    ocean_deep: [4, 22, 54],
+    glint: [210, 245, 255],
+  },
+};
 
 export const MATRIX_KEY_NAMES = {
   "0,0": "Esc", "0,1": "F1", "0,2": "F2", "0,3": "F3", "0,4": "F4",
@@ -78,9 +128,29 @@ export function buildSetThemePacket(theme) {
     const k = theme.toLowerCase();
     tid = k === "auto" ? themeForHour(new Date().getHours()) : (THEME_IDS[k] ?? 0);
   } else {
-    tid = Math.abs(theme) % 3;
+    tid = Math.abs(theme) % 4;
   }
   return pad32([VENDOR_PREFIX, CMD_SET_THEME, tid]);
+}
+
+export function buildSetCustomThemePacket(palette, applyNow = true) {
+  const keys = ["sun", "sky_left", "sky_right", "cloud", "ocean_top", "ocean_deep", "glint"];
+  const arr = [VENDOR_PREFIX, CMD_SET_CUSTOM_THEME, applyNow ? 1 : 0];
+  for (const k of keys) {
+    const rgb = palette[k] || [0, 0, 0];
+    arr.push(
+      Math.max(0, Math.min(255, rgb[0] | 0)),
+      Math.max(0, Math.min(255, rgb[1] | 0)),
+      Math.max(0, Math.min(255, rgb[2] | 0))
+    );
+  }
+  return pad32(arr);
+}
+
+export function buildAudioPulsePacket(energy, beat = false, colHint = 0xff) {
+  const e = Math.max(0, Math.min(255, energy | 0));
+  const c = colHint >= 0 && colHint < 15 ? colHint | 0 : 0xff;
+  return pad32([VENDOR_PREFIX, CMD_AUDIO_PULSE, e, beat ? 1 : 0, c]);
 }
 
 export function buildSetAlertPacket(r, g, b, dur100ms) {
@@ -394,5 +464,15 @@ export class TerraNovaWebHid {
   async resetHealth() {
     const r = await this.exchange(pad32([VENDOR_PREFIX, CMD_RESET_HEALTH]));
     return Boolean(r && r[0] === VENDOR_PREFIX && r[1] === CMD_RESET_HEALTH);
+  }
+
+  async setCustomTheme(palette, applyNow = true) {
+    const r = await this.exchange(buildSetCustomThemePacket(palette, applyNow));
+    return Boolean(r && r[0] === VENDOR_PREFIX && r[1] === CMD_SET_CUSTOM_THEME);
+  }
+
+  async sendAudioPulse(energy, beat = false, colHint = 0xff) {
+    const r = await this.exchange(buildAudioPulsePacket(energy, beat, colHint), 180);
+    return Boolean(r && r[0] === VENDOR_PREFIX && r[1] === CMD_AUDIO_PULSE);
   }
 }

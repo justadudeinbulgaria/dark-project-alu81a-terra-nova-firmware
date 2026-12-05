@@ -97,6 +97,16 @@ static socd_mode_t         g_game_ad_socd_pref       = SOCD_MODE_NEUTRAL; /* Val
 static socd_mode_t         g_game_ws_socd_pref       = SOCD_MODE_OFF;
 static tn_seascape_theme_t g_seascape_theme          = TN_THEME_SUNSET;
 static tn_seascape_theme_t g_xfade_prev_theme        = TN_THEME_SUNSET;
+/* Default 4th RAM theme: Bioluminescent Lagoon (live-editable via 0xFC 0x0B, zero EEPROM wear) */
+static tn_custom_theme_t   g_custom_theme            = {
+    .sun        = {80, 255, 235},
+    .sky_left   = {52, 24, 96},
+    .sky_right  = {14, 18, 52},
+    .cloud      = {160, 240, 255},
+    .ocean_top  = {16, 138, 168},
+    .ocean_deep = {2, 14, 42},
+    .glint      = {80, 255, 215},
+};
 static bool                g_xfade_active            = false;
 static uint32_t            g_xfade_ts                = 0;
 static bool                g_rain_enabled            = false;
@@ -490,6 +500,20 @@ void tn_set_seascape_theme(uint8_t theme) {
         g_xfade_ts         = sync_timer_read32();
         g_xfade_active     = true;
         g_seascape_theme   = next;
+    }
+}
+
+const tn_custom_theme_t *tn_get_custom_theme(void) {
+    return &g_custom_theme;
+}
+
+void tn_set_custom_theme(const tn_custom_theme_t *cfg, bool apply_now) {
+    if (cfg == NULL) {
+        return;
+    }
+    g_custom_theme = *cfg;
+    if (apply_now) {
+        tn_set_seascape_theme((uint8_t)TN_THEME_CUSTOM);
     }
 }
 

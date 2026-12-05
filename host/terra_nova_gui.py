@@ -13,7 +13,7 @@ Supported Operating Systems (with native OS integrations):
 
 Hardware Target ONLY:
   - Dark Project ALU81A Terra Nova (V1, ANSI 81-key 6x15, g3ms Moonstone switches)
-  - MCU: Westberry Tech WB32FQ95 (ARM Cortex-M3, 36 KB SRAM, 256 KB Flash)
+  - MCU: Westberry Tech WB32FQ95 (ARM Cortex-M3, 36 KB physical / 28 KB linker-usable SRAM, 256 KB Flash)
   - USB: 0x342D:0xE40B (RawHID 0xFF60 wired + 2.4GHz dongle) / 0x342D:0xDFA0 (ROM DFU)
 """
 
@@ -48,6 +48,7 @@ from os_platform import (  # noqa: E402
     subprocess_creation_flags,
 )
 from terra_nova_ctl import (  # noqa: E402
+    CUSTOM_THEME_PRESETS,
     DEV_NAMES,
     MATRIX_KEY_NAMES,
     SOCD_MODE_NAMES,
@@ -156,18 +157,108 @@ def find_default_firmware_bin() -> Optional[Path]:
     return None
 
 
+# Exact Terra Nova ANSI 81-key geometry: (row, col, label, x_u, y_u, w_u)
+TERRA_NOVA_81_LAYOUT: list[tuple[int, int, str, float, float, float]] = [
+    # Row 0: Esc, F1..F12, Del
+    (0, 0, "Esc", 0.0, 0.0, 1.0), (0, 1, "F1", 1.5, 0.0, 1.0), (0, 2, "F2", 2.5, 0.0, 1.0),
+    (0, 3, "F3", 3.5, 0.0, 1.0), (0, 4, "F4", 4.5, 0.0, 1.0), (0, 5, "F5", 6.0, 0.0, 1.0),
+    (0, 6, "F6", 7.0, 0.0, 1.0), (0, 7, "F7", 8.0, 0.0, 1.0), (0, 8, "F8", 9.0, 0.0, 1.0),
+    (0, 9, "F9", 10.5, 0.0, 1.0), (0, 10, "F10", 11.5, 0.0, 1.0), (0, 11, "F11", 12.5, 0.0, 1.0),
+    (0, 12, "F12", 13.5, 0.0, 1.0), (0, 13, "Del", 15.0, 0.0, 1.0),
+    # Row 1: ~, 1..0, -, =, Bspc(2u), Home
+    (1, 0, "~", 0.0, 1.0, 1.0), (1, 1, "1", 1.0, 1.0, 1.0), (1, 2, "2", 2.0, 1.0, 1.0),
+    (1, 3, "3", 3.0, 1.0, 1.0), (1, 4, "4", 4.0, 1.0, 1.0), (1, 5, "5", 5.0, 1.0, 1.0),
+    (1, 6, "6", 6.0, 1.0, 1.0), (1, 7, "7", 7.0, 1.0, 1.0), (1, 8, "8", 8.0, 1.0, 1.0),
+    (1, 9, "9", 9.0, 1.0, 1.0), (1, 10, "0", 10.0, 1.0, 1.0), (1, 11, "-", 11.0, 1.0, 1.0),
+    (1, 12, "=", 12.0, 1.0, 1.0), (1, 13, "Bspc", 13.0, 1.0, 2.0), (1, 14, "Home", 15.0, 1.0, 1.0),
+    # Row 2: Tab(1.5u), Q..], \(1.5u), End
+    (2, 0, "Tab", 0.0, 2.0, 1.5), (2, 1, "Q", 1.5, 2.0, 1.0), (2, 2, "W", 2.5, 2.0, 1.0),
+    (2, 3, "E", 3.5, 2.0, 1.0), (2, 4, "R", 4.5, 2.0, 1.0), (2, 5, "T", 5.5, 2.0, 1.0),
+    (2, 6, "Y", 6.5, 2.0, 1.0), (2, 7, "U", 7.5, 2.0, 1.0), (2, 8, "I", 8.5, 2.0, 1.0),
+    (2, 9, "O", 9.5, 2.0, 1.0), (2, 10, "P", 10.5, 2.0, 1.0), (2, 11, "[", 11.5, 2.0, 1.0),
+    (2, 12, "]", 12.5, 2.0, 1.0), (2, 13, "\\", 13.5, 2.0, 1.5), (2, 14, "End", 15.0, 2.0, 1.0),
+    # Row 3: Caps(1.75u), A..', Enter(2.25u), PgUp
+    (3, 0, "Caps", 0.0, 3.0, 1.75), (3, 1, "A", 1.75, 3.0, 1.0), (3, 2, "S", 2.75, 3.0, 1.0),
+    (3, 3, "D", 3.75, 3.0, 1.0), (3, 4, "F", 4.75, 3.0, 1.0), (3, 5, "G", 5.75, 3.0, 1.0),
+    (3, 6, "H", 6.75, 3.0, 1.0), (3, 7, "J", 7.75, 3.0, 1.0), (3, 8, "K", 8.75, 3.0, 1.0),
+    (3, 9, "L", 9.75, 3.0, 1.0), (3, 10, ";", 10.75, 3.0, 1.0), (3, 11, "'", 11.75, 3.0, 1.0),
+    (3, 12, "Enter", 12.75, 3.0, 2.25), (3, 13, "PgUp", 15.0, 3.0, 1.0),
+    # Row 4: LShift(2.25u), Z../, RShift(1.75u), Up, PgDn
+    (4, 0, "LShift", 0.0, 4.0, 2.25), (4, 1, "Z", 2.25, 4.0, 1.0), (4, 2, "X", 3.25, 4.0, 1.0),
+    (4, 3, "C", 4.25, 4.0, 1.0), (4, 4, "V", 5.25, 4.0, 1.0), (4, 5, "B", 6.25, 4.0, 1.0),
+    (4, 6, "N", 7.25, 4.0, 1.0), (4, 7, "M", 8.25, 4.0, 1.0), (4, 8, ",", 9.25, 4.0, 1.0),
+    (4, 9, ".", 10.25, 4.0, 1.0), (4, 10, "/", 11.25, 4.0, 1.0), (4, 11, "RShift", 12.25, 4.0, 1.75),
+    (4, 12, "Up", 14.0, 4.0, 1.0), (4, 13, "PgDn", 15.0, 4.0, 1.0),
+    # Row 5: LCtrl..Space(6.25u)..Arrows
+    (5, 0, "LCtrl", 0.0, 5.0, 1.25), (5, 1, "Win", 1.25, 5.0, 1.25), (5, 2, "Alt", 2.5, 5.0, 1.25),
+    (5, 3, "Space", 3.75, 5.0, 6.25), (5, 10, "RAlt", 10.0, 5.0, 1.0), (5, 11, "Fn", 11.0, 5.0, 1.0),
+    (5, 12, "Left", 13.0, 5.0, 1.0), (5, 13, "Down", 14.0, 5.0, 1.0), (5, 14, "Right", 15.0, 5.0, 1.0),
+]
+
+FN_SHORTCUT_INFO: dict[tuple[int, int], tuple[str, str]] = {
+    (0, 0): ("#14E85A", "Fn + Esc (hold): Live Battery % Bar (1–0)"),
+    (0, 1): ("#28DCFF", "Fn + F1: Screen Brightness Down"),
+    (0, 2): ("#28DCFF", "Fn + F2: Screen Brightness Up"),
+    (0, 4): ("#FF2D46", "Fn + F4: Record Dynamic Macro 1 (RAM)"),
+    (0, 5): ("#32FF8C", "Fn + F5: Play Dynamic Macro 1 (RAM)"),
+    (0, 6): ("#FFAF23", "Fn + F6: Stop Dynamic Macro Recording"),
+    (0, 7): ("#28DCFF", "Fn + F7: Media Previous"),
+    (0, 8): ("#28DCFF", "Fn + F8: Media Play / Pause"),
+    (0, 9): ("#28DCFF", "Fn + F9: Media Next"),
+    (0, 10): ("#28DCFF", "Fn + F10: Mute"),
+    (0, 11): ("#28DCFF", "Fn + F11: Volume Down"),
+    (0, 12): ("#28DCFF", "Fn + F12: Volume Up"),
+    (0, 13): ("#FF2424", "Fn + Del (hold 3.0 s): Factory EEPROM Reset (EE_CLR)"),
+    (1, 1): ("#287BFF", "Fn + 1: Bluetooth 1 (hold 3 s pair)"),
+    (1, 2): ("#287BFF", "Fn + 2: Bluetooth 2 (hold 3 s pair)"),
+    (1, 3): ("#287BFF", "Fn + 3: Bluetooth 3 (hold 3 s pair)"),
+    (1, 4): ("#00DC46", "Fn + 4: 2.4 GHz Dongle (hold 3 s pair)"),
+    (1, 5): ("#E2F0FF", "Fn + 5: Wired USB Mode"),
+    (1, 6): ("#287BFF", "Fn + 6: Bluetooth 4 (hold 3 s pair)"),
+    (1, 7): ("#287BFF", "Fn + 7: Bluetooth 5 (hold 3 s pair)"),
+    (1, 13): ("#FF2424", "Fn + Backspace (hold 1.5 s): Enter WB32 DFU Bootloader"),
+    (1, 14): ("#DC46FF", "Fn + Home: Soft RGB Off (keeps indicators alive)"),
+    (2, 0): ("#28EBFF", "Fn + Tab (hold): Live Typing WPM Bar (1–0)"),
+    (2, 1): ("#28DC8C", "Fn + Q: Repeat Key (QK_REP)"),
+    (2, 2): ("#28DC8C", "Fn + W: Alternate Repeat Key (QK_AREP)"),
+    (2, 4): ("#50C3FF", "Fn + R: Toggle Gentle Rain in Seascape"),
+    (2, 10): ("#28DC8C", "Fn + P: Print Screen"),
+    (2, 11): ("#28DC8C", "Fn + [: Scroll Lock"),
+    (2, 12): ("#28DC8C", "Fn + ]: Pause"),
+    (2, 14): ("#DC46FF", "Fn + End: Next RGB Mode (RAM)"),
+    (3, 0): ("#28DC8C", "Fn + Caps: Caps Word Toggle"),
+    (3, 2): ("#00FF8C", "Fn + S: Hardware Safe Mode (persisted USB write-lock)"),
+    (3, 7): ("#FFA528", "Fn + J: Cycle Seascape Theme (Sunset / Night / Dawn / Custom)"),
+    (3, 8): ("#DC46FF", "Fn + K: Activate Kanagawa Seascape Shader"),
+    (3, 9): ("#82D7FF", "Fn + L: Layer Lock (60 s auto-unlock)"),
+    (3, 13): ("#DC46FF", "Fn + PgUp: Previous RGB Mode"),
+    (4, 1): ("#00EBFF", "Fn + Z: Cycle A+D 3-Mode SOCD (Game Mode only)"),
+    (4, 2): ("#00EBFF", "Fn + X: Cycle W+S 3-Mode SOCD (Game Mode only)"),
+    (4, 3): ("#B48232", "Fn + C: Toggle Debounce (Asym Moonstone / Sym Eager)"),
+    (4, 4): ("#DCA832", "Fn + V: Cycle Debounce Window (5 / 3 / 8 ms)"),
+    (4, 7): ("#F0DC9E", "Fn + M: Toggle Windows / macOS Base Layer (persistent)"),
+    (4, 12): ("#DC46FF", "Fn + Up: RGB Brightness Up"),
+    (5, 1): ("#FF9614", "Fn + Win: Toggle GUI/Win Lock"),
+    (5, 12): ("#DC46FF", "Fn + Left: RGB Speed Down"),
+    (5, 13): ("#DC46FF", "Fn + Down: RGB Brightness Down"),
+    (5, 14): ("#DC46FF", "Fn + Right: RGB Speed Up"),
+}
+
+
 class BackgroundDaemonController:
-    """In-process controllable active-window layer switcher + CS2 GSI bridge + auto-theme."""
+    """In-process controllable active-window layer switcher + CS2 GSI bridge + auto-theme.
+    Routes 100% of RawHID calls through `dispatch_hid` (HidWorkerThread) so libhidapi stays strictly single-threaded.
+    """
 
     def __init__(
         self,
-        client: TerraNovaHID,
+        dispatch_hid: Callable[[Callable[[TerraNovaHID], bool]], bool],
         config_path: Optional[Path],
         gsi_port: Optional[int],
         auto_theme: bool,
         on_log: Callable[[str], None],
     ) -> None:
-        self._client = client
+        self._dispatch_hid = dispatch_hid
         self._config_path = config_path
         self._gsi_port = gsi_port
         self._auto_theme = auto_theme
@@ -231,8 +322,10 @@ class BackgroundDaemonController:
             with state_lock:
                 if nxt == last_tactical and not kill_pulse:
                     return
-                if self._client.set_tactical(
-                    active, slot, c4, ammo_low, hp_pct, flash_lvl, has_defuse_kit, kill_pulse
+                if self._dispatch_hid(
+                    lambda c: c.set_tactical(
+                        active, slot, c4, ammo_low, hp_pct, flash_lvl, has_defuse_kit, kill_pulse
+                    )
                 ):
                     last_tactical = nxt
 
@@ -271,14 +364,14 @@ class BackgroundDaemonController:
 
                 desired_layer = match_app_layer(app, rules)
                 if desired_layer != last_layer:
-                    if self._client.set_app_layer(desired_layer):
+                    if self._dispatch_hid(lambda c, dl=desired_layer: c.set_app_layer(dl)):
                         last_layer = desired_layer
                         self._on_log(f"App '{app or '-'}' -> layer {desired_layer if desired_layer is not None else 'cleared'}")
 
                 if self._auto_theme:
                     desired_theme = theme_for_hour(datetime.now().hour)
                     if desired_theme != last_theme:
-                        if self._client.set_theme(desired_theme):
+                        if self._dispatch_hid(lambda c, dt=desired_theme: c.set_theme(dt)):
                             last_theme = desired_theme
                             self._on_log(f"Auto-theme -> {THEME_NAMES.get(desired_theme, desired_theme)}")
 
@@ -591,6 +684,26 @@ def launch_gui(auto_close_ms: Optional[int] = None, headless_smoke: bool = False
         def enqueue_command(self, label: str, fn: Callable[[], Any]) -> None:
             self._queue.put((label, fn))
 
+        def call_sync(self, fn: Callable[[TerraNovaHID], bool], timeout: float = 1.5) -> bool:
+            """Synchronously marshal a daemon/GSI HID call onto this single HID thread."""
+            if self._stop.is_set() or self._paused.is_set():
+                return False
+            done = threading.Event()
+            box: list[bool] = [False]
+
+            def _thunk() -> bool:
+                try:
+                    box[0] = bool(fn(self._client))
+                except Exception:
+                    box[0] = False
+                finally:
+                    done.set()
+                return box[0]
+
+            self._queue.put(("__sync__", _thunk))
+            done.wait(timeout=timeout)
+            return box[0]
+
         def stop(self) -> None:
             self._stop.set()
 
@@ -601,6 +714,9 @@ def launch_gui(auto_close_ms: Optional[int] = None, headless_smoke: bool = False
                     try:
                         label, fn = self._queue.get(timeout=0.08)
                         if label == "__close__":
+                            fn()
+                            continue
+                        if label == "__sync__":
                             fn()
                             continue
                         try:
@@ -684,6 +800,100 @@ def launch_gui(auto_close_ms: Optional[int] = None, headless_smoke: bool = False
                     return
 
             self.finished_result.emit(True, self._success_msg or last_out.strip())
+
+    class TerraNovaBoardWidget(QtWidgets.QWidget):
+        """Interactive 81-key ANSI Terra Nova visual keyboard map (Fn Explorer + Switch Health Heatmap)."""
+
+        key_selected = Signal(str)
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.setMinimumHeight(210)
+            self.setMouseTracking(True)
+            self._mode = "fn"  # "fn" or "health"
+            self._chatter: dict[tuple[int, int], int] = {}
+            self._hover_key: Optional[tuple[int, int]] = None
+            self._rects: list[tuple[QtCore.QRectF, int, int, str]] = []
+
+        def set_mode(self, mode: str) -> None:
+            self._mode = mode
+            self.update()
+
+        def set_chatter_map(self, entries: list[tuple[int, int, int]]) -> None:
+            self._chatter = {(r, c): cnt for r, c, cnt in entries}
+            self.update()
+
+        def _describe_key(self, row: int, col: int, label: str) -> str:
+            cnt = self._chatter.get((row, col), 0)
+            fn_info = FN_SHORTCUT_INFO.get((row, col))
+            fn_txt = fn_info[1] if fn_info else "No _FN shortcut (transparent / customizable in Vial)"
+            return f"Key: {label} [{row},{col}]  |  Chatter: {cnt}  |  {fn_txt}"
+
+        def paintEvent(self, _ev: Any) -> None:
+            p = QtGui.QPainter(self)
+            p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            w = float(self.width()) - 16.0
+            h = float(self.height()) - 16.0
+            unit = min(w / 16.0, h / 6.0)
+            ox = (self.width() - unit * 16.0) / 2.0
+            oy = (self.height() - unit * 6.0) / 2.0
+            gap = max(2.0, unit * 0.09)
+
+            self._rects.clear()
+            font = QtGui.QFont("Helvetica", max(8, int(unit * 0.25)), QtGui.QFont.Weight.Bold)
+            p.setFont(font)
+
+            for r, c, lbl, x, y, kw in TERRA_NOVA_81_LAYOUT:
+                rect = QtCore.QRectF(ox + x * unit + gap / 2, oy + y * unit + gap / 2, kw * unit - gap, unit - gap)
+                self._rects.append((rect, r, c, lbl))
+
+                bg = QtGui.QColor("#1A2740")
+                border = QtGui.QColor("#2D4266")
+                fg = QtGui.QColor("#CBD5E1")
+
+                if self._mode == "fn":
+                    fn_entry = FN_SHORTCUT_INFO.get((r, c))
+                    if fn_entry:
+                        col_q = QtGui.QColor(fn_entry[0])
+                        bg = QtGui.QColor(col_q.red(), col_q.green(), col_q.blue(), 68)
+                        border = col_q
+                        fg = QtGui.QColor("#F8FAFC")
+                else:
+                    cnt = self._chatter.get((r, c), 0)
+                    if cnt >= 5:
+                        bg = QtGui.QColor(239, 68, 68, 120)
+                        border = QtGui.QColor("#EF4444")
+                        fg = QtGui.QColor("#FFFFFF")
+                    elif cnt > 0:
+                        bg = QtGui.QColor(245, 158, 11, 110)
+                        border = QtGui.QColor("#F59E0B")
+                        fg = QtGui.QColor("#FFFFFF")
+                    else:
+                        bg = QtGui.QColor(16, 185, 129, 34)
+                        border = QtGui.QColor("#10B981")
+
+                if self._hover_key == (r, c):
+                    border = QtGui.QColor("#38BDF8")
+
+                p.setBrush(bg)
+                p.setPen(QtGui.QPen(border, 1.5))
+                p.drawRoundedRect(rect, 5.0, 5.0)
+                p.setPen(fg)
+                p.drawText(rect, QtCore.Qt.AlignmentFlag.AlignCenter, lbl)
+            p.end()
+
+        def mouseMoveEvent(self, ev: Any) -> None:
+            pt = ev.position() if hasattr(ev, "position") else ev.pos()
+            for rect, r, c, lbl in self._rects:
+                if rect.contains(pt):
+                    if self._hover_key != (r, c):
+                        self._hover_key = (r, c)
+                        self.key_selected.emit(self._describe_key(r, c, lbl))
+                        self.update()
+                    return
+
+        def mousePressEvent(self, ev: Any) -> None:
+            self.mouseMoveEvent(ev)
 
     class TerraNovaMainWindow(QtWidgets.QMainWindow):
         daemon_log_signal = Signal(str)
@@ -846,12 +1056,14 @@ def launch_gui(auto_close_ms: Optional[int] = None, headless_smoke: bool = False
 
             # Seascape Themes & Rain
             gb_theme = QtWidgets.QGroupBox("Living Seascape Theme (RAM-only · 0 EEPROM wear · 350 ms cross-fade)")
-            l_th = QtWidgets.QHBoxLayout(gb_theme)
+            l_th_outer = QtWidgets.QVBoxLayout(gb_theme)
+            l_th = QtWidgets.QHBoxLayout()
             self.theme_btns: dict[int, Any] = {}
             for tid, name, label in [
-                (0, "sunset", "Sunset (Golden Esc Sun)"),
-                (1, "night", "Moonlit Night (Stars + Aurora)"),
+                (0, "sunset", "Sunset"),
+                (1, "night", "Moonlit Night"),
                 (2, "dawn", "Sakura Dawn"),
+                (3, "custom", "Custom"),
             ]:
                 btn = QtWidgets.QPushButton(label)
                 btn.clicked.connect(lambda _=False, n=name: self._send_theme(n))
@@ -865,6 +1077,43 @@ def launch_gui(auto_close_ms: Optional[int] = None, headless_smoke: bool = False
             self.rain_chk = QtWidgets.QCheckBox("Gentle Rain (Fn + R)")
             self.rain_chk.clicked.connect(self._on_rain_clicked)
             l_th.addWidget(self.rain_chk)
+            l_th_outer.addLayout(l_th)
+
+            # 4th Custom Seascape Palette Editor (0xFC 0x0B)
+            self._custom_pal: dict[str, tuple[int, int, int]] = dict(CUSTOM_THEME_PRESETS["bioluminescent"])
+            self._swatch_btns: dict[str, Any] = {}
+            r_ct = QtWidgets.QHBoxLayout()
+            r_ct.addWidget(QtWidgets.QLabel("Custom Preset:"))
+            self.cb_ct_preset = QtWidgets.QComboBox()
+            self.cb_ct_preset.addItems(list(CUSTOM_THEME_PRESETS.keys()))
+            self.cb_ct_preset.currentTextChanged.connect(self._load_custom_preset_name)
+            r_ct.addWidget(self.cb_ct_preset)
+
+            for key, lbl in [
+                ("sun", "Sun"),
+                ("sky_left", "Sky L"),
+                ("sky_right", "Sky R"),
+                ("cloud", "Cloud"),
+                ("ocean_top", "Crest"),
+                ("ocean_deep", "Abyss"),
+                ("glint", "Glint"),
+            ]:
+                sb = QtWidgets.QPushButton(lbl)
+                sb.clicked.connect(lambda _=False, k=key: self._pick_custom_color(k))
+                r_ct.addWidget(sb)
+                self._swatch_btns[key] = sb
+            self._refresh_custom_swatches()
+
+            b_ct_ap = QtWidgets.QPushButton("Apply Live"); b_ct_ap.setObjectName("AccentBtn")
+            b_ct_ap.clicked.connect(self._apply_custom_theme)
+            b_ct_ex = QtWidgets.QPushButton("Export")
+            b_ct_ex.clicked.connect(self._export_custom_theme)
+            b_ct_im = QtWidgets.QPushButton("Import")
+            b_ct_im.clicked.connect(self._import_custom_theme)
+            r_ct.addWidget(b_ct_ap)
+            r_ct.addWidget(b_ct_ex)
+            r_ct.addWidget(b_ct_im)
+            l_th_outer.addLayout(r_ct)
             lay.addWidget(gb_theme)
 
             # Transient RGB Alert
@@ -1082,7 +1331,28 @@ def launch_gui(auto_close_ms: Optional[int] = None, headless_smoke: bool = False
             tab = QtWidgets.QWidget()
             lay = QtWidgets.QVBoxLayout(tab)
             lay.setContentsMargins(14, 14, 14, 14)
-            lay.setSpacing(12)
+            lay.setSpacing(10)
+
+            # Interactive 81-Key Visual Keyboard Map
+            gb_map = QtWidgets.QGroupBox("Interactive 81-Key Terra Nova Visual Map (ANSI 6×15)")
+            l_map = QtWidgets.QVBoxLayout(gb_map)
+            rm = QtWidgets.QHBoxLayout()
+            self.rb_map_fn = QtWidgets.QRadioButton("_FN Layer & Shortcut Explorer")
+            self.rb_map_hm = QtWidgets.QRadioButton("Switch Health Chatter Heatmap")
+            self.rb_map_fn.setChecked(True)
+            self.board_widget = TerraNovaBoardWidget()
+            self.rb_map_fn.clicked.connect(lambda: self.board_widget.set_mode("fn"))
+            self.rb_map_hm.clicked.connect(lambda: self.board_widget.set_mode("health"))
+            rm.addWidget(self.rb_map_fn)
+            rm.addWidget(self.rb_map_hm)
+            rm.addStretch(1)
+            l_map.addLayout(rm)
+            l_map.addWidget(self.board_widget)
+            self.lbl_key_inspect = QtWidgets.QLabel("Hover or click any key above to inspect its matrix coordinate, chatter count, and _FN shortcut.")
+            self.lbl_key_inspect.setObjectName("SubLabel")
+            self.board_widget.key_selected.connect(self.lbl_key_inspect.setText)
+            l_map.addWidget(self.lbl_key_inspect)
+            lay.addWidget(gb_map)
 
             gb_h = QtWidgets.QGroupBox("Per-Key Mechanical Chatter Monitor (sub-25 ms re-trigger detector · RAM-only)")
             l_h = QtWidgets.QVBoxLayout(gb_h)
@@ -1105,22 +1375,6 @@ def launch_gui(auto_close_ms: Optional[int] = None, headless_smoke: bool = False
             self.tbl_health.verticalHeader().setVisible(False)
             l_h.addWidget(self.tbl_health, 1)
             lay.addWidget(gb_h, 1)
-
-            gb_sc = QtWidgets.QGroupBox("On-Board Hardware Shortcuts Cheat Sheet")
-            l_sc = QtWidgets.QVBoxLayout(gb_sc)
-            sc_lbl = QtWidgets.QLabel(
-                "• <b>Fn + S</b> — Toggle Hardware Safe Mode (persisted USB write-lock; physical DFU still works)<br>"
-                "• <b>Fn + J</b> / <b>Fn + R</b> — Cycle Seascape Theme (Sunset / Moonlit Night / Sakura Dawn) · Toggle Gentle Rain<br>"
-                "• <b>Fn + Tab</b> (hold) / <b>Fn + Esc</b> (hold) — Live Typing WPM Bar (1–0) · Live Battery Percentage Bar (1–0)<br>"
-                "• <b>Fn + V</b> / <b>Fn + C</b> — Cycle Debounce Window (5 / 3 / 8 ms) · Toggle Asym Moonstone vs Sym Eager<br>"
-                "• <b>Fn + Z</b> / <b>Fn + X</b> — Cycle 3-Mode SOCD (OFF / Neutral CS2-Legal / Last-Input, Game Mode only)<br>"
-                "• <b>Fn + L</b> / <b>Fn + F4 · F5 · F6</b> — Layer Lock (60 s auto-unlock) · Live RAM Dynamic Macro Rec / Play / Stop<br>"
-                "• <b>Fn + Home</b> / <b>Fn + Backspace</b> (1.5 s) / <b>Fn + Del</b> (3 s) — Soft RGB Off · Enter DFU · Factory EEPROM Reset<br>"
-                "• <b>Home</b> / <b>Home + End</b> (Game Mode) — Arm CS2 Movement Trainer · Toggle Tactical HUD"
-            )
-            sc_lbl.setWordWrap(True)
-            l_sc.addWidget(sc_lbl)
-            lay.addWidget(gb_sc)
             return tab
 
         def _build_flasher_tab(self) -> Any:
@@ -1318,6 +1572,7 @@ def launch_gui(auto_close_ms: Optional[int] = None, headless_smoke: bool = False
                 self.pb_cj.setValue(int(round(mt.cj_perf_pct)))
 
         def _render_health(self, rep: SwitchHealthReport) -> None:
+            self.board_widget.set_chatter_map(rep.top_keys)
             suffix = " — All 81 switches clean!" if rep.total_chatter == 0 else ""
             self.lbl_health_sum.setText(f"Total detected sub-25 ms mechanical chatter events: {rep.total_chatter}{suffix}")
             self.tbl_health.setRowCount(len(rep.top_keys))
@@ -1348,6 +1603,47 @@ def launch_gui(auto_close_ms: Optional[int] = None, headless_smoke: bool = False
 
         def _send_theme(self, name: str) -> None:
             self._run_hid(f"Theme -> {name}", lambda: self._client.set_theme(name))
+
+        def _refresh_custom_swatches(self) -> None:
+            for k, btn in self._swatch_btns.items():
+                r, g, b = self._custom_pal[k]
+                fg = "#0B1120" if (r * 0.299 + g * 0.587 + b * 0.114) > 150 else "#F8FAFC"
+                btn.setStyleSheet(f"background-color: rgb({r},{g},{b}); color: {fg}; border: 1px solid #475569;")
+
+        def _load_custom_preset_name(self, name: str) -> None:
+            if name in CUSTOM_THEME_PRESETS:
+                self._custom_pal = dict(CUSTOM_THEME_PRESETS[name])
+                self._refresh_custom_swatches()
+
+        def _pick_custom_color(self, key: str) -> None:
+            r, g, b = self._custom_pal[key]
+            col = QtWidgets.QColorDialog.getColor(QtGui.QColor(r, g, b), self, f"Pick Seascape Color: {key}")
+            if col.isValid():
+                self._custom_pal[key] = (col.red(), col.green(), col.blue())
+                self._refresh_custom_swatches()
+
+        def _apply_custom_theme(self) -> None:
+            pal = dict(self._custom_pal)
+            self._run_hid("Custom Seascape Theme", lambda: self._client.set_custom_theme(pal, apply_now=True))
+
+        def _export_custom_theme(self) -> None:
+            path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Export Custom Seascape Preset", "terra_nova_theme.json", "JSON (*.json)")
+            if path:
+                Path(path).write_text(json.dumps({k: list(v) for k, v in self._custom_pal.items()}, indent=2), encoding="utf-8")
+                self.statusBar().showMessage(f"Exported custom theme to {Path(path).name}")
+
+        def _import_custom_theme(self) -> None:
+            path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Import Custom Seascape Preset", "", "JSON (*.json)")
+            if not path:
+                return
+            try:
+                raw = json.loads(Path(path).read_text(encoding="utf-8"))
+                keys = ("sun", "sky_left", "sky_right", "cloud", "ocean_top", "ocean_deep", "glint")
+                self._custom_pal = {k: tuple(max(0, min(255, int(x))) for x in raw[k][:3]) for k in keys}
+                self._refresh_custom_swatches()
+                self._apply_custom_theme()
+            except Exception as exc:
+                QtWidgets.QMessageBox.warning(self, "Invalid Theme JSON", f"Could not load preset: {exc}")
 
         def _on_rain_clicked(self) -> None:
             val = self.rain_chk.isChecked()
@@ -1405,7 +1701,7 @@ def launch_gui(auto_close_ms: Optional[int] = None, headless_smoke: bool = False
             cfg_path = Path(cfg_str) if cfg_str else None
             port = self.sp_gsi_port.value()
             self._daemon = BackgroundDaemonController(
-                client=self._client,
+                dispatch_hid=self._hid_worker.call_sync,
                 config_path=cfg_path,
                 gsi_port=port if port > 0 else None,
                 auto_theme=self.chk_auto_theme.isChecked(),

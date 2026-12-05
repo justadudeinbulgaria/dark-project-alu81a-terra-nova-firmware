@@ -41,6 +41,70 @@ CMD_RESET_TRAINER_STATS = 0x07
 CMD_SET_THEME = 0x08
 CMD_GET_HEALTH = 0x09
 CMD_RESET_HEALTH = 0x0A
+CMD_SET_CUSTOM_THEME = 0x0B
+CMD_AUDIO_PULSE = 0x0C
+
+THEME_NAMES = {
+    0: "sunset",
+    1: "night",
+    2: "dawn",
+    3: "custom",
+}
+
+THEME_IDS = {
+    "sunset": 0,
+    "night": 1,
+    "dawn": 2,
+    "custom": 3,
+}
+
+CUSTOM_THEME_PRESETS: dict[str, dict[str, tuple[int, int, int]]] = {
+    "bioluminescent": {
+        "sun": (80, 255, 235),
+        "sky_left": (52, 24, 96),
+        "sky_right": (14, 18, 52),
+        "cloud": (160, 240, 255),
+        "ocean_top": (16, 138, 168),
+        "ocean_deep": (2, 14, 42),
+        "glint": (80, 255, 215),
+    },
+    "synthwave": {
+        "sun": (255, 195, 30),
+        "sky_left": (195, 32, 120),
+        "sky_right": (36, 14, 92),
+        "cloud": (255, 140, 235),
+        "ocean_top": (16, 175, 215),
+        "ocean_deep": (18, 6, 48),
+        "glint": (255, 80, 190),
+    },
+    "emerald_fjord": {
+        "sun": (180, 255, 215),
+        "sky_left": (16, 86, 74),
+        "sky_right": (10, 24, 42),
+        "cloud": (140, 245, 200),
+        "ocean_top": (14, 120, 110),
+        "ocean_deep": (2, 20, 28),
+        "glint": (105, 255, 180),
+    },
+    "volcanic_ember": {
+        "sun": (255, 125, 20),
+        "sky_left": (140, 26, 18),
+        "sky_right": (32, 10, 22),
+        "cloud": (255, 175, 110),
+        "ocean_top": (165, 48, 22),
+        "ocean_deep": (26, 6, 10),
+        "glint": (255, 190, 50),
+    },
+    "arctic_ice": {
+        "sun": (235, 248, 255),
+        "sky_left": (58, 115, 165),
+        "sky_right": (18, 34, 68),
+        "cloud": (225, 242, 255),
+        "ocean_top": (36, 145, 210),
+        "ocean_deep": (4, 22, 54),
+        "glint": (210, 245, 255),
+    },
+}
 
 MATRIX_KEY_NAMES: dict[tuple[int, int], str] = {
     (0, 0): "Esc", (0, 1): "F1", (0, 2): "F2", (0, 3): "F3", (0, 4): "F4",
@@ -66,18 +130,6 @@ SOCD_MODE_NAMES = {
     0: "OFF",
     1: "NEUTRAL",
     2: "LAST",
-}
-
-THEME_NAMES = {
-    0: "sunset",
-    1: "night",
-    2: "dawn",
-}
-
-THEME_IDS = {
-    "sunset": 0,
-    "night": 1,
-    "dawn": 2,
 }
 
 DEV_NAMES = {
@@ -334,8 +386,26 @@ def build_set_theme_packet(theme: Union[int, str]) -> bytes:
         else:
             raise ValueError(f"Unknown seascape theme: {theme!r}")
     else:
-        tid = int(theme) % 3
+        tid = int(theme) % 4
     return _pad32(bytes([VENDOR_PREFIX, CMD_SET_THEME, tid]))
+
+
+def build_set_custom_theme_packet(
+    palette: dict[str, tuple[int, int, int]],
+    apply_now: bool = True,
+) -> bytes:
+    keys = ("sun", "sky_left", "sky_right", "cloud", "ocean_top", "ocean_deep", "glint")
+    buf = bytearray([VENDOR_PREFIX, CMD_SET_CUSTOM_THEME, 1 if apply_now else 0])
+    for k in keys:
+        rgb = palette[k]
+        buf.extend(max(0, min(255, int(c))) for c in rgb[:3])
+    return _pad32(bytes(buf))
+
+
+def build_audio_pulse_packet(energy: int, beat: bool = False, col_hint: int = 0xFF) -> bytes:
+    e = max(0, min(255, int(energy)))
+    c = 0xFF if col_hint >= 15 or col_hint < 0 else int(col_hint)
+    return _pad32(bytes([VENDOR_PREFIX, CMD_AUDIO_PULSE, e, 1 if beat else 0, c]))
 
 
 def parse_status_reply(reply: bytes) -> Optional[TerraNovaStatus]:
@@ -710,6 +780,14 @@ class TerraNovaHID:
         resp = self.exchange(build_set_theme_packet(theme))
         return bool(resp and resp[0] == VENDOR_PREFIX and resp[1] == CMD_SET_THEME)
 
+    def set_custom_theme(self, palette: dict[str, tuple[int, int, int]], apply_now: bool = True) -> bool:
+        resp = self.exchange(build_set_custom_theme_packet(palette, apply_now=apply_now))
+        return bool(resp and resp[0] == VENDOR_PREFIX and resp[1] == CMD_SET_CUSTOM_THEME)
+
+    def send_audio_pulse(self, energy: int, beat: bool = False, col_hint: int = 0xFF) -> bool:
+        resp = self.exchange(build_audio_pulse_packet(energy, beat=beat, col_hint=col_hint))
+        return bool(resp and resp[0] == VENDOR_PREFIX and resp[1] == CMD_AUDIO_PULSE)
+
 
 def get_foreground_app() -> Optional[str]:
     """Return active foreground process/app name on Windows or macOS."""
@@ -1045,7 +1123,16 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_health.add_argument("--reset", action="store_true", help="Reset chatter counters after reading")
 
     p_theme = sub.add_parser("theme", help="Switch Normal Mode Living Seascape theme in RAM")
-    p_theme.add_argument("theme", choices=["sunset", "night", "dawn", "auto"])
+    p_theme.add_argument("theme", choices=["sunset", "night", "dawn", "custom", "auto"])
+
+    p_cthm = sub.add_parser("custom-theme", help="Apply a live Custom Seascape palette in RAM (0 EEPROM wear)")
+    p_cthm.add_argument("--preset", choices=sorted(CUSTOM_THEME_PRESETS.keys()), default="bioluminescent")
+    p_cthm.add_argument("--json", type=Path, default=None, help="Load custom theme JSON preset file")
+
+    p_aud = sub.add_parser("audio-pulse", help="Inject an audio-reactive wave impulse into Seascape (RAM)")
+    p_aud.add_argument("energy", type=int, help="Energy 0..255")
+    p_aud.add_argument("--beat", action="store_true", help="Spawn a bass-drop Great Wave")
+    p_aud.add_argument("--col", type=int, default=255, help="Optional column hint 0..14 (255=auto)")
 
     p_daemon = sub.add_parser("daemon", help="Run active-window layer switcher + optional CS2 GSI bridge")
     p_daemon.add_argument("--config", type=Path, default=None)
@@ -1196,6 +1283,21 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         if args.cmd == "theme":
             ok = client.set_theme(args.theme)
+            print("OK" if ok else "FAILED")
+            return 0 if ok else 1
+
+        if args.cmd == "custom-theme":
+            if args.json is not None:
+                raw = json.loads(args.json.read_text(encoding="utf-8"))
+                pal = {k: tuple(int(x) for x in raw[k][:3]) for k in ("sun", "sky_left", "sky_right", "cloud", "ocean_top", "ocean_deep", "glint")}
+            else:
+                pal = CUSTOM_THEME_PRESETS[args.preset]
+            ok = client.set_custom_theme(pal, apply_now=True)
+            print("OK" if ok else "FAILED")
+            return 0 if ok else 1
+
+        if args.cmd == "audio-pulse":
+            ok = client.send_audio_pulse(args.energy, beat=args.beat, col_hint=args.col)
             print("OK" if ok else "FAILED")
             return 0 if ok else 1
 
