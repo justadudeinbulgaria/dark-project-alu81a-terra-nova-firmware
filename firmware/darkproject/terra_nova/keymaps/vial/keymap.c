@@ -19,6 +19,9 @@ bool    vis_ghub_game_active = false;
 bool    vis_key_a_held       = false;
 bool    vis_key_d_held       = false;
 uint8_t vis_last_strafe      = 0;
+bool    vis_key_w_held       = false;
+bool    vis_key_s_held       = false;
+uint8_t vis_last_ws          = 0;
 uint8_t vis_c4_leds_lit      = 0;
 uint8_t vis_active_slot      = 0;
 
@@ -69,6 +72,9 @@ static void tn_sync_visual_strafe(void) {
     vis_key_a_held  = g_socd.a_held;
     vis_key_d_held  = g_socd.d_held;
     vis_last_strafe = (uint8_t)g_socd.active_ad;
+    vis_key_w_held  = g_socd.w_held;
+    vis_key_s_held  = g_socd.s_held;
+    vis_last_ws     = (uint8_t)g_socd.active_ws;
 }
 
 static void tn_refresh_game_active_flag(void) {

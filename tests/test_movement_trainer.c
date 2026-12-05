@@ -231,6 +231,47 @@ static void test_home_end_tactical_chord(void) {
     assert(!tactical_toggled);
 }
 
+static void test_bhop_streak_and_grade_expiry(void) {
+    mt_state_t st;
+    mt_init(&st);
+    mt_toggle(&st, true, true);
+
+    /* Chain 3 consecutive perfect standing bhops -> streak climbs 1, 2, 3 */
+    mt_on_space(&st, true, true, 1000);
+    assert(st.bhop_streak == 0);
+    mt_on_space(&st, true, true, 1734); /* +734 ms -> PERF */
+    assert(st.bhop_grade == MT_GRADE_PERF && st.bhop_streak == 1);
+    mt_on_space(&st, true, true, 2470); /* +736 ms -> PERF */
+    assert(st.bhop_grade == MT_GRADE_PERF && st.bhop_streak == 2);
+    mt_on_space(&st, true, true, 3200); /* +730 ms -> PERF */
+    assert(st.bhop_grade == MT_GRADE_PERF && st.bhop_streak == 3);
+
+    /* Early miss resets streak to 0 */
+    mt_on_space(&st, true, true, 3850); /* +650 ms -> EARLY */
+    assert(st.bhop_grade == MT_GRADE_EARLY_GAP && st.bhop_streak == 0);
+
+    /* Trigger strafe & CJ grades too, then verify mt_tick expires stale grades after 500 ms */
+    mt_on_a(&st, true, false, 3900);
+    mt_on_d(&st, true, true, 3908);
+    assert(st.strafe_grade == MT_GRADE_PERF);
+    mt_on_ctrl(&st, true, 3920);
+    mt_on_space(&st, true, true, 3935);
+    assert(st.cj_grade == MT_GRADE_PERF);
+
+    /* Release Ctrl, then verify chain timeout also clears bhop_streak */
+    mt_on_ctrl(&st, false, 4000);
+    mt_tick(&st, true, 4450);
+    assert(st.bhop_grade == MT_GRADE_IDLE);
+    assert(st.strafe_grade == MT_GRADE_IDLE);
+    assert(st.cj_grade == MT_GRADE_IDLE);
+
+    mt_on_space(&st, true, true, 5000);
+    mt_on_space(&st, true, true, 5734);
+    assert(st.bhop_streak == 1);
+    mt_tick(&st, true, 6900);
+    assert(!st.bhop_airborne && st.bhop_streak == 0);
+}
+
 int main(void) {
     test_toggle_and_reset();
     test_strafe_sync_and_overlap();
@@ -238,6 +279,7 @@ int main(void) {
     test_bhop_rhythm_and_timeout();
     test_timer_wraparound_and_inactive_gating();
     test_home_end_tactical_chord();
+    test_bhop_streak_and_grade_expiry();
     printf("test_movement_trainer: ALL TESTS PASSED\n");
     return 0;
 }

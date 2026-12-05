@@ -13,6 +13,7 @@ void mt_init(mt_state_t *st) {
 void mt_clear_transient(mt_state_t *st) {
     st->bhop_airborne   = false;
     st->bhop_grade      = MT_GRADE_IDLE;
+    st->bhop_streak     = 0;
     st->strafe_grade    = MT_GRADE_IDLE;
     st->cj_grade        = MT_GRADE_IDLE;
     st->overlap_active  = false;
@@ -60,6 +61,7 @@ bool mt_on_home(mt_state_t *st, bool hw_game_mode, bool pressed, bool *tactical_
             st->trainer_on     = !st->trainer_on;
             st->bhop_airborne  = false;
             st->bhop_grade     = MT_GRADE_IDLE;
+            st->bhop_streak    = 0;
             st->strafe_grade   = MT_GRADE_IDLE;
             st->cj_grade       = MT_GRADE_IDLE;
             st->overlap_active = false;
@@ -105,6 +107,17 @@ bool mt_on_end(mt_state_t *st, bool hw_game_mode, bool pressed, bool *tactical_t
 void mt_tick(mt_state_t *st, bool trainer_live, uint32_t now_ms) {
     if (st->bhop_airborne && mt_diff32(now_ms, st->bhop_takeoff_ts) > BHOP_CHAIN_TIMEOUT_MS) {
         st->bhop_airborne = false;
+        st->bhop_streak   = 0;
+    }
+
+    if (st->bhop_grade != MT_GRADE_IDLE && mt_diff32(now_ms, st->bhop_fb_ts) >= 500U) {
+        st->bhop_grade = MT_GRADE_IDLE;
+    }
+    if (st->strafe_grade != MT_GRADE_IDLE && mt_diff32(now_ms, st->strafe_fb_ts) >= 500U) {
+        st->strafe_grade = MT_GRADE_IDLE;
+    }
+    if (st->cj_grade != MT_GRADE_IDLE && mt_diff32(now_ms, st->cj_fb_ts) >= 500U) {
+        st->cj_grade = MT_GRADE_IDLE;
     }
 
     if (trainer_live && st->overlap_active && st->key_a_held && st->key_d_held) {
@@ -219,12 +232,19 @@ void mt_on_space(mt_state_t *st, bool trainer_live, bool pressed, uint32_t now_m
             int32_t err = (int32_t)dt - (int32_t)target;
             if (err >= -BHOP_PERF_WINDOW_MS && err <= BHOP_PERF_WINDOW_MS) {
                 st->bhop_grade = MT_GRADE_PERF;
+                if (st->bhop_streak < 255U) {
+                    st->bhop_streak++;
+                }
             } else if (err < -BHOP_PERF_WINDOW_MS) {
-                st->bhop_grade = MT_GRADE_EARLY_GAP;
+                st->bhop_grade  = MT_GRADE_EARLY_GAP;
+                st->bhop_streak = 0;
             } else {
-                st->bhop_grade = MT_GRADE_LATE_OVERLAP;
+                st->bhop_grade  = MT_GRADE_LATE_OVERLAP;
+                st->bhop_streak = 0;
             }
             st->bhop_fb_ts = now_ms;
+        } else {
+            st->bhop_streak = 0;
         }
     }
 

@@ -33,6 +33,7 @@ typedef struct {
     uint32_t bhop_takeoff_ts;
     uint32_t bhop_fb_ts;
     uint8_t  bhop_grade;
+    uint8_t  bhop_streak;
 
     /* Strafe (A <-> D) state */
     bool     key_a_held;

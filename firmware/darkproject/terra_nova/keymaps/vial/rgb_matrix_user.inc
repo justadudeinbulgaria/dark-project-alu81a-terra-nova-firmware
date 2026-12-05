@@ -5,15 +5,15 @@
  *   Esc=(0,0), F1..F12=(0,1..12), Home=(1,14), End=(2,14), Enter=(3,12),
  *   PgUp=(3,13), Z..V=(4,1..4), PgDn=(4,13), LCtrl=(5,0), LWin=(5,1), Space=(5,3).
  *
- * Mode C (Normal Mode): Living Kanagawa Seascape (~120 bytes SRAM, zero float math, zero EEPROM wear):
+ * Mode C (Normal Mode): Living Kanagawa Seascape (~200 bytes SRAM, zero float math, zero EEPROM wear):
  *   - Esc (0,0)  : Radiant golden Sun with gentle solar pulse
- *   - Upper rows : Warm sunrise/dusk sky (non-water amber -> dusty rose-plum) + drifting warm clouds
- *   - Lower rows : Dark Prussian-blue -> abyssal ocean rising up to Row 2 / Row 1
- *   - Typing     : Launches small travelling waves across the ocean + tracks typing speed (WPM energy)
+ *   - Upper rows : Rich sunset sky (golden-apricot -> coral-rose -> twilight plum) + 3 discrete sunlit parallax clouds
+ *   - Lower rows : Dark Prussian-blue -> abyssal ocean rising up to Row 2 / Row 1 with golden sun reflection path
+ *   - Typing     : Tactile keypress splashes + small travelling waves sweeping across the board
  *   - Spacebar or fast typing: Surges huge whitecap Great Waves up through Row 1 & Row 0 (F-row)!
  *
- * Mode B (Game Mode + Desktop): Calm dark indigo idle + balanced Ochre Esc + armed Trainer indicator
- * Mode A (Game Mode + CS2 Tactical): Zero-flicker CS2 key map + SOCD + C4 bar + Movement Trainer HUD
+ * Mode B (Game Mode + Desktop): Whisper-dark breathing indigo idle + balanced Ochre Esc + End tactical pip + armed Home
+ * Mode A (Game Mode + CS2 Tactical): Zero-flicker CS2 key map + A/D & W/S SOCD + C4 bar + Unified Movement Trainer HUD
  */
 
 RGB_MATRIX_EFFECT(KANAGAWA_TACTICAL)
@@ -25,8 +25,10 @@ RGB_MATRIX_EFFECT(KANAGAWA_TACTICAL)
 
 #define SEA_STEP_MS        16U  /* ~60 FPS animation tick */
 #define SEA_MAX_WAVES      8U   /* Simultaneous travelling wave packets */
+#define SEA_MAX_SPLASHES   8U   /* Simultaneous tactile keypress splashes */
+#define SEA_NUM_CLOUDS     3U   /* Discrete sunlit parallax cloud puffs */
 #define SEA_BASE_WATER_Q4  310  /* Resting waterline in Q4 (Row 0=0, Row 1=160, Row 2=320, Row 5=800) */
-#define SEA_FAST_ENERGY    720U /* Typing energy threshold that spawns extra big waves */
+#define SEA_FAST_ENERGY    720U /* Typing energy threshold that auto-spawns extra big waves */
 #define SEA_BIG_COOLDOWN   460U /* Min ms between auto-spawned fast-typing big waves */
 
 typedef struct {
@@ -39,17 +41,37 @@ typedef struct {
     bool     active;
 } sea_wave_t;
 
-static sea_wave_t g_waves[SEA_MAX_WAVES];
-static uint32_t   g_sea_timer      = 0;
-static uint32_t   g_big_wave_ts    = 0;
-static uint16_t   g_typing_energy  = 0; /* Smoothly tracks typing cadence (0..1400) */
-static uint16_t   g_cloud_accum    = 0; /* Sub-pixel cloud drift accumulator */
-static uint8_t    g_swell_phase    = 0;
-static uint8_t    g_chop_phase     = 0;
-static uint8_t    g_sun_phase      = 0;
+typedef struct {
+    uint8_t px;
+    uint8_t py;
+    uint8_t energy; /* 255 -> 0 fade */
+} sea_splash_t;
+
+typedef struct {
+    int16_t  x_q4;    /* -360 .. 2760 wrap */
+    uint8_t  py;      /* Cloud band row: 0 (Row 0) or 10 (Row 1) */
+    uint16_t half_w;  /* Cloud puff half-width in Q4 */
+    uint8_t  speed;   /* Sub-tick speed (1..3) */
+} sea_cloud_t;
+
+static sea_wave_t   g_waves[SEA_MAX_WAVES];
+static sea_splash_t g_splashes[SEA_MAX_SPLASHES];
+static sea_cloud_t  g_clouds[SEA_NUM_CLOUDS] = {
+    { 540,  0,  230, 2 }, /* High sunlit cloud puff on Row 0 */
+    { 1500, 10, 260, 3 }, /* Lower faster horizon cloud on Row 1 */
+    { 2300, 0,  200, 2 }, /* Trailing upper-right cloud on Row 0 */
+};
+
+static uint32_t g_sea_timer      = 0;
+static uint32_t g_big_wave_ts    = 0;
+static uint16_t g_typing_energy  = 0; /* Smoothly tracks typing cadence (0..1400) */
+static uint8_t  g_cloud_div      = 0;
+static uint8_t  g_swell_phase    = 0;
+static uint8_t  g_chop_phase     = 0;
+static uint8_t  g_sun_phase      = 0;
+static uint8_t  g_splash_cursor  = 0;
 
 static void sea_spawn_wave(int16_t start_x_q4, int16_t vel_q4, int16_t amp_q4, uint16_t w_front, uint16_t w_back, uint8_t decay) {
-    /* Prefer an inactive slot; otherwise recycle the weakest active wave */
     uint8_t slot    = 0;
     int16_t min_amp = 32767;
     for (uint8_t i = 0; i < SEA_MAX_WAVES; i++) {
@@ -72,6 +94,13 @@ static void sea_spawn_wave(int16_t start_x_q4, int16_t vel_q4, int16_t amp_q4, u
     g_waves[slot].active  = true;
 }
 
+static void sea_spawn_splash(uint8_t px, uint8_t py, uint8_t energy) {
+    g_splashes[g_splash_cursor].px     = px;
+    g_splashes[g_splash_cursor].py     = py;
+    g_splashes[g_splash_cursor].energy = energy;
+    g_splash_cursor                    = (uint8_t)((g_splash_cursor + 1U) % SEA_MAX_SPLASHES);
+}
+
 /* Called from process_record_user() on keydown in Normal Mode */
 void kanagawa_inject_ripple(uint8_t row, uint8_t col, bool big_wave) {
     if (row >= MATRIX_ROWS || col >= MATRIX_COLS) {
@@ -80,8 +109,21 @@ void kanagawa_inject_ripple(uint8_t row, uint8_t col, bool big_wave) {
 
     uint32_t now = timer_read32();
 
+    uint8_t px = 20U;
+    uint8_t py = (uint8_t)(row * 10U);
+    uint8_t led_idx = g_led_config.matrix_co[row][col];
+    if (led_idx != NO_LED && led_idx < RGB_MATRIX_LED_COUNT) {
+        px = g_led_config.point[led_idx].x;
+        py = g_led_config.point[led_idx].y;
+        if (px > 150U) px = 150U;
+        if (py > 50U)  py = 50U;
+    }
+
+    /* Tactile local droplet/starburst splash right where you pressed */
+    sea_spawn_splash(px, py, big_wave ? 255U : 210U);
+
     /* Raise typing speed energy (decays smoothly when pausing) */
-    uint16_t boost = big_wave ? 260U : 175U;
+    uint16_t boost = big_wave ? 270U : 175U;
     if (g_typing_energy + boost > 1400U) {
         g_typing_energy = 1400U;
     } else {
@@ -91,30 +133,22 @@ void kanagawa_inject_ripple(uint8_t row, uint8_t col, bool big_wave) {
     if (big_wave) {
         /* Spacebar: launch a huge whitecap Great Wave sweeping left -> right up to Row 0/1 */
         g_big_wave_ts = now;
-        sea_spawn_wave(-240, 34, 340, 320, 500, 1);
+        sea_spawn_wave(-240, 34, 345, 320, 520, 1);
         return;
     }
 
-    /* Normal typing: small wave travelling across the keyboard from near the left/key column */
-    uint8_t px = 20U;
-    uint8_t led_idx = g_led_config.matrix_co[row][col];
-    if (led_idx != NO_LED && led_idx < RGB_MATRIX_LED_COUNT) {
-        px = g_led_config.point[led_idx].x;
-        if (px > 150U) px = 150U;
-    }
-
-    /* Start small wave near left side (or slightly behind typed key) so it visibly rolls across */
+    /* Normal typing: small wave travelling across the keyboard from left / behind key */
     int16_t start_x = (px > 75U) ? (int16_t)((int16_t)(px - 75U) * 16) : -120;
-    int16_t amp     = (int16_t)(135 + (g_typing_energy >> 4)); /* Grows taller as you type faster */
-    if (amp > 215) amp = 215;
-    sea_spawn_wave(start_x, 42, amp, 190, 290, 2);
+    int16_t amp     = (int16_t)(138 + (g_typing_energy >> 4));
+    if (amp > 220) amp = 220;
+    sea_spawn_wave(start_x, 42, amp, 195, 295, 2);
 
-    /* Sustained fast typing automatically sends big breaking waves rolling across the board */
+    /* Sustained fast typing automatically rolls big breaking Great Waves across the screen */
     if (g_typing_energy >= SEA_FAST_ENERGY && timer_elapsed32(g_big_wave_ts) >= SEA_BIG_COOLDOWN) {
         g_big_wave_ts   = now;
-        int16_t big_amp = (int16_t)(280 + ((g_typing_energy - SEA_FAST_ENERGY) >> 3));
-        if (big_amp > 360) big_amp = 360;
-        sea_spawn_wave(-240, 36, big_amp, 300, 480, 1);
+        int16_t big_amp = (int16_t)(290 + ((g_typing_energy - SEA_FAST_ENERGY) >> 3));
+        if (big_amp > 365) big_amp = 365;
+        sea_spawn_wave(-240, 36, big_amp, 300, 490, 1);
     }
 }
 
@@ -122,26 +156,45 @@ static inline uint8_t tn_lerp_u8(uint8_t a, uint8_t b, uint8_t t) {
     return (uint8_t)(a + (((int16_t)(b - a) * t) >> 8));
 }
 
-/* Advance seascape physics once every 16 ms (~60 FPS, <30 us on WB32 @ 96 MHz) */
+/* Advance seascape physics once every 16 ms (~60 FPS, <35 us on WB32 @ 96 MHz) */
 static void step_seascape_physics(void) {
     if (timer_elapsed32(g_sea_timer) < SEA_STEP_MS) {
         return;
     }
     g_sea_timer = timer_read32();
 
-    /* Slow drifting clouds + gentle solar pulse + rolling ocean swell */
-    g_cloud_accum += 3U; /* ~1 step every 5 ticks -> smooth, unhurried cloud drift */
     g_sun_phase   += 1U;
-    g_swell_phase += (uint8_t)(2U + (g_typing_energy >> 8)); /* Faster swell during brisk typing */
+    g_swell_phase += (uint8_t)(2U + (g_typing_energy >> 8));
     g_chop_phase  += (uint8_t)(4U + (g_typing_energy >> 7));
 
-    /* Exponential-like smooth decay of typing energy when idle */
+    /* Drift 3 discrete parallax clouds smoothly left-to-right across the sky */
+    g_cloud_div++;
+    if ((g_cloud_div & 1U) == 0U) {
+        for (uint8_t i = 0; i < SEA_NUM_CLOUDS; i++) {
+            g_clouds[i].x_q4 = (int16_t)(g_clouds[i].x_q4 + g_clouds[i].speed);
+            if (g_clouds[i].x_q4 > 2760) {
+                g_clouds[i].x_q4 = -360;
+            }
+        }
+    }
+
+    /* Smooth typing-energy calm-down */
     if (g_typing_energy > 9U) {
         g_typing_energy -= 9U;
     } else {
         g_typing_energy = 0U;
     }
 
+    /* Fade tactile keypress splashes */
+    for (uint8_t i = 0; i < SEA_MAX_SPLASHES; i++) {
+        if (g_splashes[i].energy > 12U) {
+            g_splashes[i].energy -= 12U;
+        } else {
+            g_splashes[i].energy = 0U;
+        }
+    }
+
+    /* Advance travelling ocean wave packets */
     for (uint8_t i = 0; i < SEA_MAX_WAVES; i++) {
         if (!g_waves[i].active) {
             continue;
@@ -159,35 +212,51 @@ static void step_seascape_physics(void) {
     }
 }
 
-/* Warm Japanese sunrise/dusk sky (non-water amber -> dusty rose-plum) + drifting cream clouds */
+/* Rich 3-stop non-water Japanese sunset sky (apricot -> coral-rose -> twilight plum) + 3 discrete sunlit clouds */
 static inline void eval_sky_rgb(uint8_t px, uint8_t py, uint8_t *r, uint8_t *g, uint8_t *b) {
-    uint16_t dist = (uint16_t)px + ((uint16_t)py * 2U);
-    if (dist > 150U) dist = 150U;
-    uint8_t tx = (uint8_t)((dist * 255U) / 150U);
-
-    /* Warm sunlit amber-peach near Esc sun -> dusty rose-plum sky across right side */
-    uint8_t sr = tn_lerp_u8(130, 56, tx);
-    uint8_t sg = tn_lerp_u8(60,  22, tx);
-    uint8_t sb = tn_lerp_u8(20,  46, tx);
-
-    /* Soft warm horizon band around Row 1 (py ~ 10) */
-    if (py >= 8U) {
-        sr = (sr <= 237U) ? (uint8_t)(sr + 18U) : 255U;
-        sg = (sg <= 245U) ? (uint8_t)(sg + 10U) : 255U;
+    uint8_t sr, sg, sb;
+    if (px < 75U) {
+        uint8_t t = (uint8_t)(((uint16_t)px * 255U) / 75U);
+        /* Golden-apricot near Esc sun -> warm coral-rose mid-sky */
+        sr = tn_lerp_u8(152, 114, t);
+        sg = tn_lerp_u8(70,  36,  t);
+        sb = tn_lerp_u8(18,  46,  t);
+    } else {
+        uint8_t t = (uint8_t)(((uint16_t)(px - 75U) * 255U) / 75U);
+        /* Warm coral-rose -> deep twilight plum-violet on right */
+        sr = tn_lerp_u8(114, 48, t);
+        sg = tn_lerp_u8(36,  18, t);
+        sb = tn_lerp_u8(46,  60, t);
     }
 
-    /* Drifting clouds moving gently left-to-right across the sky */
-    uint8_t cphase = (uint8_t)(g_cloud_accum >> 2);
-    uint8_t c1     = sin8((uint8_t)((px * 2U) - cphase + (py * 3U)));
-    uint8_t c2     = sin8((uint8_t)((px * 3U) - (uint8_t)(cphase * 2U) - (py * 4U)));
-    uint8_t cloud  = (uint8_t)(((uint16_t)c1 + (uint16_t)c2) >> 1);
-    if (cloud > 156U) {
-        uint16_t ct16 = (uint16_t)(cloud - 156U) * 3U;
-        uint8_t  ct   = (ct16 > 240U) ? 240U : (uint8_t)ct16;
-        /* Soft sunlit cloud ivory/peach */
-        sr = tn_lerp_u8(sr, 222, ct);
-        sg = tn_lerp_u8(sg, 198, ct);
-        sb = tn_lerp_u8(sb, 178, ct);
+    /* Warm horizon band glow along Row 1 (just above the water) */
+    if (py >= 8U) {
+        sr = (sr <= 233U) ? (uint8_t)(sr + 22U) : 255U;
+        sg = (sg <= 243U) ? (uint8_t)(sg + 12U) : 255U;
+    }
+
+    /* Blend 3 discrete parallax clouds with sunlit golden rim on the sun-facing left edge */
+    int16_t px_q4 = (int16_t)((uint16_t)px << 4);
+    for (uint8_t i = 0; i < SEA_NUM_CLOUDS; i++) {
+        int16_t dy = (int16_t)py - (int16_t)g_clouds[i].py;
+        if (dy < -6 || dy > 6) {
+            continue;
+        }
+        int32_t dx  = (int32_t)px_q4 - (int32_t)g_clouds[i].x_q4;
+        int32_t adx = (dx >= 0) ? dx : -dx;
+        if (adx < (int32_t)g_clouds[i].half_w) {
+            uint32_t u = 256U - (((uint32_t)adx * 256U) / g_clouds[i].half_w);
+            uint8_t  c = (uint8_t)((u * u) >> 8);
+            if (c > 230U) c = 230U;
+            /* Sun-facing left rim glows warm golden-peach; cloud center glows soft ivory */
+            bool    sun_rim = (dx < 0);
+            uint8_t cr      = sun_rim ? 250U : 232U;
+            uint8_t cg      = sun_rim ? 196U : 216U;
+            uint8_t cb      = sun_rim ? 142U : 204U;
+            sr = tn_lerp_u8(sr, cr, c);
+            sg = tn_lerp_u8(sg, cg, c);
+            sb = tn_lerp_u8(sb, cb, c);
+        }
     }
 
     *r = sr;
@@ -195,58 +264,95 @@ static inline void eval_sky_rgb(uint8_t px, uint8_t py, uint8_t *r, uint8_t *g, 
     *b = sb;
 }
 
-/* Dark Prussian-blue ocean shading with pelagic teal shoulders & whitecap foam crests */
+/* Dark Prussian-blue ocean shading with pelagic teal crests, whitecap foam & golden sun glitter path */
 static inline void eval_ocean_rgb(int16_t depth_q4, int16_t lift_q4, uint8_t px, uint8_t py, uint8_t *r, uint8_t *g, uint8_t *b) {
-    /* Subtle underwater current shimmer so deep ocean isn't static */
     int16_t shimmer = (int16_t)sin8((uint8_t)((px * 3U) - g_chop_phase + (py * 4U))) - 128;
+    uint8_t or, og, ob;
 
     if (depth_q4 < 85) {
         /* Surface / Wave Crest / Breaking Foam zone */
-        int32_t foam32 = ((int32_t)(lift_q4 - 55) * 255) / 235;
+        int32_t foam32 = ((int32_t)(lift_q4 - 50) * 255) / 230;
         if (foam32 < 0)   foam32 = 0;
         if (foam32 > 255) foam32 = 255;
         uint8_t foam = (uint8_t)foam32;
 
-        /* Idle surface: dark pelagic blue-teal -> Small wave: bright teal -> Big wave: crisp foam white */
-        uint8_t cr = tn_lerp_u8(14,  232, foam);
-        uint8_t cg = tn_lerp_u8(64,  246, foam);
-        uint8_t cb = tn_lerp_u8(116, 255, foam);
+        /* Idle surface: dark pelagic teal -> Small wave: bright cyan-teal -> Big wave: crisp foam white */
+        uint8_t cr = tn_lerp_u8(12,  236, foam);
+        uint8_t cg = tn_lerp_u8(62,  248, foam);
+        uint8_t cb = tn_lerp_u8(118, 255, foam);
 
         if (depth_q4 <= 0) {
-            *r = cr;
-            *g = cg;
-            *b = cb;
-            return;
+            or = cr;
+            og = cg;
+            ob = cb;
+        } else {
+            uint8_t t = (uint8_t)(((uint16_t)depth_q4 * 255U) / 85U);
+            or = tn_lerp_u8(cr, 10, t);
+            og = tn_lerp_u8(cg, 44, t);
+            ob = tn_lerp_u8(cb, 98, t);
         }
-        uint8_t t = (uint8_t)(((uint16_t)depth_q4 * 255U) / 85U);
-        *r = tn_lerp_u8(cr, 10, t);
-        *g = tn_lerp_u8(cg, 44, t);
-        *b = tn_lerp_u8(cb, 96, t);
     } else if (depth_q4 < 250) {
         /* Upper-to-mid ocean: pelagic indigo -> deep dark Prussian blue */
-        uint8_t t = (uint8_t)(((uint16_t)(depth_q4 - 85) * 255U) / 165U);
-        uint8_t or = tn_lerp_u8(10, 3,  t);
-        uint8_t og = tn_lerp_u8(44, 15, t);
-        uint8_t ob = tn_lerp_u8(96, 52, t);
-        int16_t sh = shimmer >> 4; /* -8..+7 */
-        int16_t nb = (int16_t)ob + sh;
-        *r = or;
-        *g = og;
-        *b = (nb < 16) ? 16U : ((nb > 130) ? 130U : (uint8_t)nb);
+        uint8_t t  = (uint8_t)(((uint16_t)(depth_q4 - 85) * 255U) / 165U);
+        uint8_t br = tn_lerp_u8(10, 3,  t);
+        uint8_t bg = tn_lerp_u8(44, 15, t);
+        uint8_t bb = tn_lerp_u8(98, 52, t);
+        /* Faster typing subtly enlivens underwater teal currents */
+        int16_t cur = (int16_t)(shimmer >> 4) + (int16_t)(g_typing_energy >> 8);
+        int16_t ng  = (int16_t)bg + (cur >> 1);
+        int16_t nb  = (int16_t)bb + cur;
+        or = br;
+        og = (ng < 6)  ? 6U  : ((ng > 90)  ? 90U  : (uint8_t)ng);
+        ob = (nb < 16) ? 16U : ((nb > 135) ? 135U : (uint8_t)nb);
     } else {
         /* Deep ocean -> abyssal midnight seafloor */
         uint16_t d = (uint16_t)(depth_q4 - 250);
         if (d > 260U) d = 260U;
         uint8_t t  = (uint8_t)((d * 255U) / 260U);
-        uint8_t or = tn_lerp_u8(3,  1,  t);
-        uint8_t og = tn_lerp_u8(15, 5,  t);
-        uint8_t ob = tn_lerp_u8(52, 20, t);
-        int16_t sh = shimmer >> 5; /* -4..+3 */
-        int16_t nb = (int16_t)ob + sh;
-        *r = or;
-        *g = og;
-        *b = (nb < 10) ? 10U : (uint8_t)nb;
+        or = tn_lerp_u8(3,  1,  t);
+        og = tn_lerp_u8(15, 5,  t);
+        int16_t nb = (int16_t)tn_lerp_u8(52, 20, t) + (shimmer >> 5);
+        ob = (nb < 10) ? 10U : (uint8_t)nb;
     }
+
+    /* Golden sunlight reflection glittering on the ocean surface directly under Esc Sun (px <= 54) */
+    if (px <= 54U && depth_q4 >= -10 && depth_q4 < 220) {
+        uint8_t glint_wave = sin8((uint8_t)((px * 6U) - (uint8_t)(g_chop_phase * 2U) + (py * 5U)));
+        if (glint_wave > 155U) {
+            uint16_t prox_x = (uint16_t)(54U - px);                 /* 0..54 */
+            uint16_t prox_d = (uint16_t)(220 - (depth_q4 < 0 ? 0 : depth_q4));
+            uint16_t g_amt  = (uint16_t)(((uint32_t)(glint_wave - 155U) * prox_x * prox_d) / (100U * 54U * 2U));
+            if (g_amt > 135U) g_amt = 135U;
+            or = tn_lerp_u8(or, 255U, (uint8_t)g_amt);
+            og = tn_lerp_u8(og, 178U, (uint8_t)g_amt);
+            ob = tn_lerp_u8(ob, 72U,  (uint8_t)g_amt);
+        }
+    }
+
+    *r = or;
+    *g = og;
+    *b = ob;
+}
+
+/* Compute max tactile keypress splash energy near physical (px, py) */
+static inline uint8_t sample_splash_energy(uint8_t px, uint8_t py) {
+    uint8_t best = 0U;
+    for (uint8_t i = 0; i < SEA_MAX_SPLASHES; i++) {
+        uint8_t e = g_splashes[i].energy;
+        if (e == 0U) {
+            continue;
+        }
+        int16_t dx   = (int16_t)px - (int16_t)g_splashes[i].px;
+        int16_t dy   = (int16_t)py - (int16_t)g_splashes[i].py;
+        int16_t dist = ((dx >= 0) ? dx : -dx) + ((dy >= 0) ? dy : -dy);
+        if (dist <= 16) {
+            uint8_t contrib = (uint8_t)(((uint16_t)e * (uint16_t)(16 - dist)) >> 4);
+            if (contrib > best) {
+                best = contrib;
+            }
+        }
+    }
+    return best;
 }
 
 /* Render Mode C (Normal Mode) living seascape at an LED's exact physical (x, y) */
@@ -254,9 +360,9 @@ static inline void render_seascape_led(uint8_t row, uint8_t col, uint8_t led_idx
     /* Esc (0,0): Radiant Golden Sun shining above the sky and clouds */
     if (row == 0 && col == 0) {
         uint8_t pulse = sin8(g_sun_phase);
-        uint8_t sr    = tn_lerp_u8(230, 255, pulse);
-        uint8_t sg    = tn_lerp_u8(148, 186, pulse);
-        uint8_t sb    = tn_lerp_u8(26,  52,  pulse);
+        uint8_t sr    = tn_lerp_u8(232, 255, pulse);
+        uint8_t sg    = tn_lerp_u8(152, 192, pulse);
+        uint8_t sb    = tn_lerp_u8(24,  54,  pulse);
         *r = (uint8_t)(((uint16_t)sr * brightness) >> 8);
         *g = (uint8_t)(((uint16_t)sg * brightness) >> 8);
         *b = (uint8_t)(((uint16_t)sb * brightness) >> 8);
@@ -298,12 +404,12 @@ static inline void render_seascape_led(uint8_t row, uint8_t col, uint8_t led_idx
 
     int16_t depth_q4 = (int16_t)(py_q4 - surf_y_q4);
     uint8_t out_r, out_g, out_b;
+    bool    in_sky = false;
 
     if (depth_q4 <= -65) {
-        /* Pure Sky + Clouds above the wave */
         eval_sky_rgb(px, py, &out_r, &out_g, &out_b);
+        in_sky = true;
     } else if (depth_q4 < -10) {
-        /* Anti-aliased shoreline transition from sky into wave crest */
         uint8_t sky_r, sky_g, sky_b, sea_r, sea_g, sea_b;
         eval_sky_rgb(px, py, &sky_r, &sky_g, &sky_b);
         eval_ocean_rgb(0, (int16_t)lift_q4, px, py, &sea_r, &sea_g, &sea_b);
@@ -312,8 +418,22 @@ static inline void render_seascape_led(uint8_t row, uint8_t col, uint8_t led_idx
         out_g = tn_lerp_u8(sky_g, sea_g, blend);
         out_b = tn_lerp_u8(sky_b, sea_b, blend);
     } else {
-        /* Ocean body + breaking wave crest */
         eval_ocean_rgb(depth_q4, (int16_t)lift_q4, px, py, &out_r, &out_g, &out_b);
+    }
+
+    /* Tactile local keypress splash: seafoam turquoise in ocean, warm golden sparkle in sky */
+    uint8_t splash = sample_splash_energy(px, py);
+    if (splash > 0U) {
+        uint8_t st = (uint8_t)(((uint16_t)splash * 175U) >> 8);
+        if (in_sky) {
+            out_r = tn_lerp_u8(out_r, 255U, st);
+            out_g = tn_lerp_u8(out_g, 205U, st);
+            out_b = tn_lerp_u8(out_b, 145U, st);
+        } else {
+            out_r = tn_lerp_u8(out_r, 110U, st);
+            out_g = tn_lerp_u8(out_g, 232U, st);
+            out_b = tn_lerp_u8(out_b, 248U, st);
+        }
     }
 
     *r = (uint8_t)(((uint16_t)out_r * brightness) >> 8);
@@ -332,6 +452,7 @@ static inline void apply_grade_rgb(uint8_t grade, uint8_t *cr, uint8_t *cg, uint
 
 /* Static CS2 Tactical color map + Unified Movement Trainer HUD matched to verified ANSI 6x15 */
 static inline void get_cs_tactical_color(uint8_t row, uint8_t col, uint8_t scale, uint8_t *r, uint8_t *g, uint8_t *b) {
+    const mt_state_t *mt = tn_get_mt_state();
     uint8_t cr = 0, cg = 4, cb = 14; /* Near-black deep navy base (zero monitor glare) */
 
     if (row == 0) {
@@ -360,53 +481,75 @@ static inline void get_cs_tactical_color(uint8_t row, uint8_t col, uint8_t scale
     } else if (row == 2) {
         if (col == 0) {
             cr = 30; cg = 80; cb = 100; /* Tab (Scoreboard) */
-        } else if (col == 2) {
-            cr = 215; cg = 238; cb = 242; /* W (Forward): Seafoam White */
+        } else if (col == 2) { /* W (Forward) with live active + W+S SOCD overlap indicator */
+            if (vis_key_w_held && vis_key_s_held) {
+                if (vis_last_ws == 1) { cr = 0;  cg = 235; cb = 255; }
+                else                  { cr = 10; cg = 35;  cb = 70;  }
+            } else if (vis_key_w_held) {
+                cr = 232; cg = 250; cb = 255;
+            } else {
+                cr = 175; cg = 212; cb = 225;
+            }
         } else if (col == 1 || col == 3) {
-            cr = 180; cg = 230; cb = 255; /* Q / E */
+            cr = 165; cg = 215; cb = 240; /* Q / E */
         } else if (col == 4) {
             cr = 190; cg = 45; cb = 45; /* R (Reload): Muted Crimson */
+        } else if (col == 14) {
+            cr = 28; cg = 165; cb = 195; /* End (2,14): Mode A Tactical Active pip (Home+End toggles) */
         }
     } else if (row == 3) {
-        if (col == 2) {
-            cr = 215; cg = 238; cb = 242; /* S (Back) */
-        } else if (col == 1) { /* A (Strafe Left) with live SOCD overlap indicator */
-            if (vis_key_a_held && vis_key_d_held) {
-                if (vis_last_strafe == 1) { cr = 0;  cg = 229; cb = 255; }
-                else                      { cr = 10; cg = 35;  cb = 70;  }
+        if (col == 2) { /* S (Back) with live active + W+S SOCD overlap indicator */
+            if (vis_key_w_held && vis_key_s_held) {
+                if (vis_last_ws == 2) { cr = 0;  cg = 235; cb = 255; }
+                else                  { cr = 10; cg = 35;  cb = 70;  }
+            } else if (vis_key_s_held) {
+                cr = 232; cg = 250; cb = 255;
             } else {
-                cr = 215; cg = 238; cb = 242;
+                cr = 175; cg = 212; cb = 225;
             }
-        } else if (col == 3) { /* D (Strafe Right) with live SOCD overlap indicator */
+        } else if (col == 1) { /* A (Strafe Left) with live active + A+D SOCD overlap indicator */
             if (vis_key_a_held && vis_key_d_held) {
-                if (vis_last_strafe == 2) { cr = 0;  cg = 229; cb = 255; }
+                if (vis_last_strafe == 1) { cr = 0;  cg = 235; cb = 255; }
                 else                      { cr = 10; cg = 35;  cb = 70;  }
+            } else if (vis_key_a_held) {
+                cr = 232; cg = 250; cb = 255;
             } else {
-                cr = 215; cg = 238; cb = 242;
+                cr = 175; cg = 212; cb = 225;
+            }
+        } else if (col == 3) { /* D (Strafe Right) with live active + A+D SOCD overlap indicator */
+            if (vis_key_a_held && vis_key_d_held) {
+                if (vis_last_strafe == 2) { cr = 0;  cg = 235; cb = 255; }
+                else                      { cr = 10; cg = 35;  cb = 70;  }
+            } else if (vis_key_d_held) {
+                cr = 232; cg = 250; cb = 255;
+            } else {
+                cr = 175; cg = 212; cb = 225;
             }
         } else if (col == 4) {
-            cr = 180; cg = 230; cb = 255; /* F (Inspect / Flash) */
+            cr = 165; cg = 215; cb = 240; /* F (Inspect / Flash) */
         } else if (col == 5) {
-            cr = 212; cg = 163; cb = 89; /* G (Drop Weapon) */
+            cr = 195; cg = 148; cb = 78; /* G (Drop Weapon) */
         }
     } else if (row == 4) {
         if (col == 0) {
-            cr = 215; cg = 238; cb = 242; /* LShift (Walk) */
+            cr = 185; cg = 220; cb = 235; /* LShift (Walk) */
         } else if (col >= 1 && col <= 4) {
-            cr = 160; cg = 220; cb = 245; /* ANSI Z, X, C, V (Utility / Voice) */
+            cr = 145; cg = 205; cb = 235; /* ANSI Z, X, C, V (Utility / Voice) */
         } else if (col == 5) {
-            cr = 230; cg = 145; cb = 56; /* B (Buy Menu) */
+            cr = 215; cg = 136; cb = 52; /* B (Buy Menu) */
         }
     } else if (row == 5) {
-        if (col == 0 || col == 3) {
-            cr = 215; cg = 238; cb = 242; /* LCtrl (Crouch) + Spacebar (LED 0 @ col 3) */
+        if (col == 0) {
+            if (mt->ctrl_held) { cr = 255; cg = 228; cb = 135; } /* LCtrl active crouch highlight */
+            else               { cr = 185; cg = 220; cb = 235; }
+        } else if (col == 3) {
+            cr = 185; cg = 220; cb = 235; /* Spacebar (LED 0 @ col 3) */
         } else if (col == 1) {
             cr = 0; cg = 0; cb = 0; /* LWin hard-blacked out to show GUI lock */
         }
     }
 
     /* Unified CS2 Movement Trainer HUD (verified ANSI 6x15 coordinates) */
-    const mt_state_t *mt = tn_get_mt_state();
     if (mt->trainer_on) {
         /* 1. Right-Edge Nav Column HUD: Home=(1,14), PgUp=(3,13), PgDn=(4,13) */
         if (row == 1 && col == 14) {
@@ -454,10 +597,14 @@ static inline void get_cs_tactical_color(uint8_t row, uint8_t col, uint8_t scale
             }
         }
 
-        /* 3. Spacebar Judge (5,3) + 580 ms Thumb-Lift Warning */
+        /* 3. Spacebar Judge (5,3) + 3+ PERF streak Gold-Emerald + 580 ms Thumb-Lift Warning */
         if (row == 5 && col == 3) {
             if (mt->bhop_grade && timer_elapsed32(mt->bhop_fb_ts) < 240U) {
-                apply_grade_rgb(mt->bhop_grade, &cr, &cg, &cb);
+                if (mt->bhop_grade == MT_GRADE_PERF && mt->bhop_streak >= 3U) {
+                    cr = 115; cg = 255; cb = 65; /* 3+ PERF Bhop Chain Streak! */
+                } else {
+                    apply_grade_rgb(mt->bhop_grade, &cr, &cg, &cb);
+                }
             } else if (mt->bhop_airborne && mt->spc_held && timer_elapsed32(mt->bhop_takeoff_ts) > 580U) {
                 cr = 255; cg = 150; cb = 0; /* Lift thumb before landing! */
             }
@@ -488,7 +635,8 @@ static bool KANAGAWA_TACTICAL(effect_params_t *params) {
         step_seascape_physics();
     }
 
-    const mt_state_t *mt = tn_get_mt_state();
+    const mt_state_t *mt    = tn_get_mt_state();
+    uint8_t           idle_b = show_game_idle ? sin8((uint8_t)(sync_timer_read32() >> 5)) : 0U;
 
     for (uint8_t r = 0; r < MATRIX_ROWS; r++) {
         for (uint8_t c = 0; c < MATRIX_COLS; c++) {
@@ -503,7 +651,7 @@ static bool KANAGAWA_TACTICAL(effect_params_t *params) {
                 /* MODE A: Hardware Switch ON + CS2 Active -> Zero-flicker Tactical Map + Movement Trainer */
                 get_cs_tactical_color(r, c, brightness, &out_r, &out_g, &out_b);
             } else if (show_game_idle) {
-                /* MODE B: Hardware Switch ON + Desktop/Alt-Tab -> Darker Calm Static Indigo Idle */
+                /* MODE B: Hardware Switch ON + Desktop -> Whisper-dark gently breathing deep indigo */
                 if (r == 0 && c == 0) {
                     out_r = (uint8_t)(((uint16_t)110 * brightness) >> 8);
                     out_g = (uint8_t)(((uint16_t)80  * brightness) >> 8);
@@ -513,13 +661,21 @@ static bool KANAGAWA_TACTICAL(effect_params_t *params) {
                     out_r = (uint8_t)(((uint16_t)105 * brightness) >> 8);
                     out_g = (uint8_t)(((uint16_t)30  * brightness) >> 8);
                     out_b = (uint8_t)(((uint16_t)195 * brightness) >> 8);
+                } else if (r == 2 && c == 14) {
+                    /* Dim teal pip on End marking the Home+End Tactical Mode chord */
+                    out_r = (uint8_t)(((uint16_t)14 * brightness) >> 8);
+                    out_g = (uint8_t)(((uint16_t)48 * brightness) >> 8);
+                    out_b = (uint8_t)(((uint16_t)64 * brightness) >> 8);
                 } else {
-                    out_r = (uint8_t)(((uint16_t)4  * brightness) >> 8);
-                    out_g = (uint8_t)(((uint16_t)16 * brightness) >> 8);
-                    out_b = (uint8_t)(((uint16_t)48 * brightness) >> 8);
+                    uint8_t br = tn_lerp_u8(3,  6,  idle_b);
+                    uint8_t bg = tn_lerp_u8(12, 20, idle_b);
+                    uint8_t bb = tn_lerp_u8(40, 58, idle_b);
+                    out_r = (uint8_t)(((uint16_t)br * brightness) >> 8);
+                    out_g = (uint8_t)(((uint16_t)bg * brightness) >> 8);
+                    out_b = (uint8_t)(((uint16_t)bb * brightness) >> 8);
                 }
             } else {
-                /* MODE C: Normal Mode -> Living Seascape (Sun + Clouds + Sky + Travelling Ocean Waves) */
+                /* MODE C: Normal Mode -> Living Seascape (Sun + Parallax Clouds + Sky + Sunlit Waves) */
                 render_seascape_led(r, c, led_idx, brightness, &out_r, &out_g, &out_b);
             }
 

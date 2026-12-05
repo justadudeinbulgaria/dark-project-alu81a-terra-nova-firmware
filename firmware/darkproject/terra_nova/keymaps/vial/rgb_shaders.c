@@ -225,16 +225,26 @@ void rgb_shaders_render(uint8_t led_min, uint8_t led_max) {
 
     /* 4. Fallback per-layer Gaming cluster when user selected a non-Kanagawa VialRGB effect */
     if (!tn_is_rgb_user_off() && tn_is_gaming_mode() && rgb_matrix_get_mode() != RGB_MATRIX_CUSTOM_KANAGAWA_TACTICAL) {
-        uint8_t w_r = tn_scale_u8(215, bright), w_g = tn_scale_u8(238, bright), w_b = tn_scale_u8(242, bright);
-        RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_W, w_r, w_g, w_b);
-        RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_S, w_r, w_g, w_b);
+        uint8_t w_r = tn_scale_u8(195, bright), w_g = tn_scale_u8(225, bright), w_b = tn_scale_u8(235, bright);
+        if (vis_key_w_held && vis_key_s_held) {
+            if (vis_last_ws == 1) {
+                RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_W, 0, tn_scale_u8(235, bright), tn_scale_u8(255, bright));
+                RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_S, tn_scale_u8(10, bright), tn_scale_u8(35, bright), tn_scale_u8(70, bright));
+            } else {
+                RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_S, 0, tn_scale_u8(235, bright), tn_scale_u8(255, bright));
+                RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_W, tn_scale_u8(10, bright), tn_scale_u8(35, bright), tn_scale_u8(70, bright));
+            }
+        } else {
+            RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_W, w_r, w_g, w_b);
+            RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_S, w_r, w_g, w_b);
+        }
 
         if (vis_key_a_held && vis_key_d_held) {
             if (vis_last_strafe == 1) {
-                RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_A, 0, tn_scale_u8(229, bright), tn_scale_u8(255, bright));
+                RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_A, 0, tn_scale_u8(235, bright), tn_scale_u8(255, bright));
                 RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_D, tn_scale_u8(10, bright), tn_scale_u8(35, bright), tn_scale_u8(70, bright));
             } else {
-                RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_D, 0, tn_scale_u8(229, bright), tn_scale_u8(255, bright));
+                RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_D, 0, tn_scale_u8(235, bright), tn_scale_u8(255, bright));
                 RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_A, tn_scale_u8(10, bright), tn_scale_u8(35, bright), tn_scale_u8(70, bright));
             }
         } else {
@@ -269,6 +279,12 @@ void rgb_shaders_render(uint8_t led_min, uint8_t led_max) {
             }
         } else {
             RGB_MATRIX_INDICATOR_SET_COLOR(led, 0, 0, 0);
+        }
+    } else if (!usb_powered && !terra_nova_is_charging()) {
+        /* 7. Non-intrusive low-battery pulse on key '1' (LED 65) when unplugged and battery <= 15% */
+        uint8_t pct = terra_nova_get_battery_pct();
+        if (pct > 0U && pct <= 15U && ((sync_timer_read32() / 1000U) & 1U) == 0U) {
+            RGB_MATRIX_INDICATOR_SET_COLOR(tn_bat_bar_leds[0], tn_scale_u8(255, bright), 0, 0);
         }
     }
 }

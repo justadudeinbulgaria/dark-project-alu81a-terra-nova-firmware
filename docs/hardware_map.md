@@ -125,8 +125,8 @@ Every pin below is **explicitly proven** as an Output or Alternate-Function Outp
 
 | Metric | Stock V0020 | Flash 1 (`bringup`) | Flash 3 (`vial` Full Custom + Movement Trainer) |
 |---|---|---|---|
-| Binary Size (Flash) | 69,184 B | 38,532 B | **60,536 B** (`46.2%` of 128 KB target / `23.1%` of 256 KB die) |
-| SRAM Static (`.data`+`.bss`+stacks) | ~13 KB | 12,856 B (`15,816 B` free) | **22,488 B** (`6,184 B` free below `0x20007000`) |
+| Binary Size (Flash) | 69,184 B | 38,532 B | **61,872 B** (`47.2%` of 128 KB target / `23.6%` of 256 KB die) |
+| SRAM Static (`.data`+`.bss`+stacks) | ~13 KB | 12,856 B (`15,816 B` free) | **22,548 B** (`6,124 B` free below `0x20007000`) |
 | External SPI NOR EEPROM Logical / Backing | 2,048 B / 4,096 B | 2,048 B / 4,096 B | **8,192 B / 65,536 B** (1× 64 KB block, 8× wear leveling) |
 | Dynamic Layers | 4 | 4 | **10** (`_WIN`, `_MAC`, `_GAME`, `_FN`, `_USER0.._USER5`) |
 | Vial Macro Slots / Buffer Size | 16 / ~783 B | 16 / ~1,100 B | **32 / 5,159 B** (verified live via VIA `0x0C`/`0x0D`) |

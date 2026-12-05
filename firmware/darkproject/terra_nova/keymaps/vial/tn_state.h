@@ -48,10 +48,13 @@ enum tn_keycodes {
 
 /* Shared visual globals consumed by rgb_matrix_user.inc (all RAM-only, zero EEPROM wear) */
 extern bool    vis_hw_game_mode;     /* Physical top-edge C9 switch (Mac detent = Gaming ON) */
-extern bool    vis_ghub_game_active; /* ScrollLock (G HUB Lua) OR RawHID CS2 GSI active */
+extern bool    vis_ghub_game_active; /* ScrollLock (G HUB Lua) OR RawHID CS2 GSI OR Home+End active */
 extern bool    vis_key_a_held;       /* Physical A state */
 extern bool    vis_key_d_held;       /* Physical D state */
 extern uint8_t vis_last_strafe;      /* 0 = none, 1 = A, 2 = D */
+extern bool    vis_key_w_held;       /* Physical W state */
+extern bool    vis_key_s_held;       /* Physical S state */
+extern uint8_t vis_last_ws;          /* 0 = none, 1 = W, 2 = S */
 extern uint8_t vis_c4_leds_lit;      /* Live CS2 C4 countdown bar (0..12 on F1..F12) */
 extern uint8_t vis_active_slot;      /* Live CS2 weapon slot (1..5) */
 
