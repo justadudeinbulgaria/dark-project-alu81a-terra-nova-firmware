@@ -17,6 +17,18 @@ static uint8_t  g_alert_b           = 0;
 static uint32_t g_alert_start_ms    = 0;
 static uint32_t g_alert_duration_ms = 0;
 
+static inline void put_u16_le(uint8_t *dst, uint16_t v) {
+    dst[0] = (uint8_t)(v & 0xFFU);
+    dst[1] = (uint8_t)((v >> 8) & 0xFFU);
+}
+
+static inline void put_u32_le(uint8_t *dst, uint32_t v) {
+    dst[0] = (uint8_t)(v & 0xFFU);
+    dst[1] = (uint8_t)((v >> 8) & 0xFFU);
+    dst[2] = (uint8_t)((v >> 16) & 0xFFU);
+    dst[3] = (uint8_t)((v >> 24) & 0xFFU);
+}
+
 rawhid_alert_t rawhid_get_alert_state(void) {
     if (g_alert_active && sync_timer_elapsed32(g_alert_start_ms) >= g_alert_duration_ms) {
         g_alert_active = false;
@@ -35,9 +47,13 @@ bool rawhid_vendor_handle(uint8_t *data, uint8_t length) {
         return false;
     }
 
-    /* Compatibility shortcut for CS2 tactical GSI scripts: [0xAB, game_active, slot, c4_leds] */
+    /* Compatibility shortcut for CS2 tactical GSI scripts:
+     * [0xAB, game_active, slot, c4_leds] (optional bytes 4..6: gsi_flags, hp_pct, flash_lvl) */
     if (data[0] == TN_RAWHID_TACTICAL_PREFIX) {
         tn_set_tactical_state(data[1] != 0, data[2], data[3]);
+        if (length >= 7) {
+            tn_set_cs2_gsi_ext(data[4], data[5], data[6]);
+        }
         data[1] = tn_is_tactical_active() ? 1 : 0;
         data[2] = vis_active_slot;
         data[3] = vis_c4_leds_lit;
@@ -51,21 +67,30 @@ bool rawhid_vendor_handle(uint8_t *data, uint8_t length) {
     uint8_t cmd = data[1];
     switch (cmd) {
         case TN_CMD_GET_STATUS: {
-            uint8_t active_layer = get_highest_layer(layer_state | default_layer_state);
-            uint8_t default_os   = (get_highest_layer(default_layer_state) == _MAC) ? 1 : 0;
-            data[2]              = active_layer;
-            data[3]              = default_os;
-            data[4]              = wireless_get_current_devs();
-            data[5]              = terra_nova_get_battery_pct();
-            data[6]              = terra_nova_is_charging() ? 1 : 0;
-            data[7]              = tn_is_gaming_mode() ? 1 : 0;
-            data[8]              = tn_get_socd_flags();
-            data[9]              = tn_get_debounce_mode();
-            data[10]             = tn_is_tactical_active() ? 1 : 0;
-            data[11]             = vis_active_slot;
-            data[12]             = vis_c4_leds_lit;
-            data[13]             = tn_get_app_layer();
-            data[14]             = *md_getp_state();
+            uint8_t           active_layer = get_highest_layer(layer_state | default_layer_state);
+            uint8_t           default_os   = (get_highest_layer(default_layer_state) == _MAC) ? 1 : 0;
+            const mt_state_t *mt           = tn_get_mt_state();
+            data[2]                        = active_layer;
+            data[3]                        = default_os;
+            data[4]                        = wireless_get_current_devs();
+            data[5]                        = terra_nova_get_battery_pct();
+            data[6]                        = terra_nova_is_charging() ? 1 : 0;
+            data[7]                        = tn_is_gaming_mode() ? 1 : 0;
+            data[8]                        = tn_get_socd_flags();
+            data[9]                        = tn_get_debounce_mode();
+            data[10]                       = tn_is_tactical_active() ? 1 : 0;
+            data[11]                       = vis_active_slot;
+            data[12]                       = vis_c4_leds_lit;
+            data[13]                       = tn_get_app_layer();
+            data[14]                       = *md_getp_state();
+            if (length >= 21) {
+                data[15] = terra_nova_is_usb_powered() ? 1 : 0;
+                data[16] = tn_is_rgb_user_off() ? 1 : 0;
+                data[17] = (mt != NULL && mt->trainer_on) ? 1 : 0;
+                data[18] = (mt != NULL) ? mt->bhop_streak : 0;
+                data[19] = (uint8_t)tn_get_seascape_theme();
+                data[20] = tn_get_debounce_ms();
+            }
             return true;
         }
 
@@ -101,15 +126,21 @@ bool rawhid_vendor_handle(uint8_t *data, uint8_t length) {
             if (length < 5) {
                 return false;
             }
-            uint8_t cur_flags = tn_get_socd_flags();
-            bool    ad_en     = (data[2] == 0xFF) ? ((cur_flags & 0x01U) != 0) : (data[2] != 0);
-            bool    ws_en     = (data[3] == 0xFF) ? ((cur_flags & 0x02U) != 0) : (data[3] != 0);
-            tn_set_socd_flags(ad_en, ws_en);
-            if (data[4] != 0xFF) {
+            const socd_state_t *cur     = tn_get_socd_state();
+            socd_mode_t         ad_mode = (data[2] == 0xFFU) ? cur->ad_mode : (socd_mode_t)data[2];
+            socd_mode_t         ws_mode = (data[3] == 0xFFU) ? cur->ws_mode : (socd_mode_t)data[3];
+            tn_set_socd_modes(ad_mode, ws_mode);
+            if (data[4] != 0xFFU) {
                 tn_set_debounce_mode(data[4]);
+            }
+            if (length >= 6 && data[5] != 0xFFU && data[5] != 0U) {
+                tn_set_debounce_ms(data[5]);
             }
             data[2] = tn_get_socd_flags();
             data[3] = tn_get_debounce_mode();
+            if (length >= 5) {
+                data[4] = tn_get_debounce_ms();
+            }
             return true;
         }
 
@@ -118,9 +149,46 @@ bool rawhid_vendor_handle(uint8_t *data, uint8_t length) {
                 return false;
             }
             tn_set_tactical_state(data[2] != 0, data[3], data[4]);
+            if (length >= 8) {
+                tn_set_cs2_gsi_ext(data[5], data[6], data[7]);
+            }
             data[2] = tn_is_tactical_active() ? 1 : 0;
             data[3] = vis_active_slot;
             data[4] = vis_c4_leds_lit;
+            return true;
+        }
+
+        case TN_CMD_GET_TRAINER_STATS: {
+            if (length < 24) {
+                return false;
+            }
+            mt_session_stats_t st;
+            tn_get_mt_session_stats(&st);
+            put_u16_le(&data[2],  st.strafe_total);
+            put_u16_le(&data[4],  st.strafe_perf);
+            put_u16_le(&data[6],  st.strafe_overlaps);
+            put_u32_le(&data[8],  st.strafe_gap_sum_ms);
+            put_u16_le(&data[12], st.bhop_attempts);
+            put_u16_le(&data[14], st.bhop_perf);
+            data[16] = st.bhop_best_streak;
+            put_u16_le(&data[17], st.cj_attempts);
+            put_u16_le(&data[19], st.cj_perf);
+            put_u16_le(&data[21], st.jb_attempts);
+            if (length >= 25) {
+                put_u16_le(&data[23], st.jb_hits);
+            }
+            return true;
+        }
+
+        case TN_CMD_RESET_TRAINER_STATS: {
+            tn_reset_mt_session_stats();
+            data[2] = 1;
+            return true;
+        }
+
+        case TN_CMD_SET_THEME: {
+            tn_set_seascape_theme(data[2]);
+            data[2] = (uint8_t)tn_get_seascape_theme();
             return true;
         }
 

@@ -28,7 +28,7 @@
 #define NKRO_DEFAULT_ON true
 #define DEBOUNCE 5
 
-/* Programmable key logic: home-row mods, permissive/chordal hold, caps word */
+/* Programmable key logic: home-row mods, permissive/chordal hold, caps word, dynamic macros */
 #define TAPPING_TERM 200
 #ifndef PERMISSIVE_HOLD
 #    define PERMISSIVE_HOLD
@@ -37,6 +37,8 @@
 #    define CHORDAL_HOLD
 #endif
 #define BOTH_SHIFTS_TURNS_ON_CAPS_WORD
+#define DYNAMIC_MACRO_SIZE 64
+#define LAYER_LOCK_IDLE_TIMEOUT 60000
 
 /* Two-stage idle & deep sleep (no dropped first keypress after short pauses) */
 #define TN_RGB_IDLE_TIMEOUT_MS 120000  /* Stage 1: RGB & LED MOSFET off at 2 min */

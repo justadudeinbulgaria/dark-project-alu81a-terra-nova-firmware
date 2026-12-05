@@ -203,12 +203,50 @@ static void test_preheld_keys_before_socd_enable_never_stick(void) {
     assert(g_events[2].keycode == TEST_KC_A && g_events[2].pressed == false);
 }
 
+static void test_ad_neutral_valve_legal_mode(void) {
+    socd_state_t s;
+    socd_init(&s);
+    socd_set_modes(&s, SOCD_MODE_NEUTRAL, SOCD_MODE_OFF, record_emit);
+    reset_events();
+
+    /* Press A -> emits A down */
+    assert(socd_process_key(&s, TEST_KC_A, true, record_emit) == false);
+    assert(g_event_count == 1 && g_events[0].keycode == TEST_KC_A && g_events[0].pressed == true);
+
+    /* Press D while holding A -> NEUTRAL: releases A and emits NEITHER (Valve/CS2-legal!) */
+    reset_events();
+    assert(socd_process_key(&s, TEST_KC_D, true, record_emit) == false);
+    assert(g_event_count == 1 && g_events[0].keycode == TEST_KC_A && g_events[0].pressed == false);
+    assert(s.a_held && s.d_held && s.active_ad == SOCD_DIR_NONE);
+
+    /* Release D while still holding A -> restores A */
+    reset_events();
+    assert(socd_process_key(&s, TEST_KC_D, false, record_emit) == false);
+    assert(g_event_count == 1 && g_events[0].keycode == TEST_KC_A && g_events[0].pressed == true);
+    assert(s.a_held && !s.d_held && s.active_ad == SOCD_DIR_NEG);
+
+    /* Release A -> releases A */
+    reset_events();
+    assert(socd_process_key(&s, TEST_KC_A, false, record_emit) == false);
+    assert(g_event_count == 1 && g_events[0].keycode == TEST_KC_A && g_events[0].pressed == false);
+
+    /* Pre-held A+D before enabling NEUTRAL releases BOTH keys cleanly */
+    socd_set_modes(&s, SOCD_MODE_OFF, SOCD_MODE_OFF, record_emit);
+    reset_events();
+    assert(socd_process_key(&s, TEST_KC_A, true, record_emit) == true);
+    assert(socd_process_key(&s, TEST_KC_D, true, record_emit) == true);
+    socd_set_modes(&s, SOCD_MODE_NEUTRAL, SOCD_MODE_OFF, record_emit);
+    assert(g_event_count == 2);
+    assert(s.active_ad == SOCD_DIR_NONE);
+}
+
 int main(void) {
     test_ad_last_input_priority();
     test_ws_optional_axis();
     test_disable_while_keys_held_releases_cleanly();
     test_gui_lock_allows_held_release_through();
     test_preheld_keys_before_socd_enable_never_stick();
+    test_ad_neutral_valve_legal_mode();
     printf("ALL SOCD + GUI_LOCK TESTS PASSED\n");
     return 0;
 }

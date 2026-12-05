@@ -17,12 +17,17 @@ void mt_clear_transient(mt_state_t *st) {
     st->strafe_grade    = MT_GRADE_IDLE;
     st->cj_grade        = MT_GRADE_IDLE;
     st->overlap_active  = false;
+    st->overlap_counted = false;
     st->a_up_valid      = false;
     st->d_up_valid      = false;
     st->home_held       = false;
     st->end_held        = false;
     st->home_chord_used = false;
     st->end_swallowed   = false;
+}
+
+void mt_reset_stats(mt_state_t *st) {
+    memset(&st->stats, 0, sizeof(st->stats));
 }
 
 bool mt_toggle(mt_state_t *st, bool hw_game_mode, bool pressed) {
@@ -124,7 +129,27 @@ void mt_tick(mt_state_t *st, bool trainer_live, uint32_t now_ms) {
         if (mt_diff32(now_ms, st->overlap_start_ts) > 4U) {
             st->strafe_grade = MT_GRADE_LATE_OVERLAP; /* RED: Overlapping A+D (>4 ms) */
             st->strafe_fb_ts = now_ms;
+            if (!st->overlap_counted) {
+                st->overlap_counted = true;
+                if (st->stats.strafe_total < 65535U) st->stats.strafe_total++;
+                if (st->stats.strafe_overlaps < 65535U) st->stats.strafe_overlaps++;
+            }
         }
+    }
+}
+
+static inline void mt_record_strafe_gap(mt_state_t *st, uint32_t gap, uint32_t now_ms) {
+    if (gap <= 14U) {
+        st->strafe_grade = MT_GRADE_PERF; /* PERF <= 14 ms */
+        st->strafe_fb_ts = now_ms;
+        if (st->stats.strafe_total < 65535U) st->stats.strafe_total++;
+        if (st->stats.strafe_perf < 65535U) st->stats.strafe_perf++;
+        st->stats.strafe_gap_sum_ms += gap;
+    } else if (gap <= 55U) {
+        st->strafe_grade = MT_GRADE_EARLY_GAP; /* WIDE GAP */
+        st->strafe_fb_ts = now_ms;
+        if (st->stats.strafe_total < 65535U) st->stats.strafe_total++;
+        st->stats.strafe_gap_sum_ms += gap;
     }
 }
 
@@ -135,21 +160,16 @@ void mt_on_a(mt_state_t *st, bool trainer_live, bool pressed, uint32_t now_ms) {
             if (st->key_d_held) {
                 st->overlap_start_ts = now_ms;
                 st->overlap_active   = true;
+                st->overlap_counted  = false;
             } else if (st->d_up_valid) {
-                uint32_t gap = mt_diff32(now_ms, st->d_up_ts);
-                if (gap <= 14U) {
-                    st->strafe_grade = MT_GRADE_PERF; /* PERF <= 14 ms */
-                    st->strafe_fb_ts = now_ms;
-                } else if (gap <= 55U) {
-                    st->strafe_grade = MT_GRADE_EARLY_GAP; /* WIDE GAP */
-                    st->strafe_fb_ts = now_ms;
-                }
+                mt_record_strafe_gap(st, mt_diff32(now_ms, st->d_up_ts), now_ms);
             }
         }
     } else {
-        st->a_up_ts        = now_ms;
-        st->a_up_valid     = true;
-        st->overlap_active = false;
+        st->a_up_ts         = now_ms;
+        st->a_up_valid      = true;
+        st->overlap_active  = false;
+        st->overlap_counted = false;
     }
 }
 
@@ -160,21 +180,16 @@ void mt_on_d(mt_state_t *st, bool trainer_live, bool pressed, uint32_t now_ms) {
             if (st->key_a_held) {
                 st->overlap_start_ts = now_ms;
                 st->overlap_active   = true;
+                st->overlap_counted  = false;
             } else if (st->a_up_valid) {
-                uint32_t gap = mt_diff32(now_ms, st->a_up_ts);
-                if (gap <= 14U) {
-                    st->strafe_grade = MT_GRADE_PERF; /* PERF <= 14 ms */
-                    st->strafe_fb_ts = now_ms;
-                } else if (gap <= 55U) {
-                    st->strafe_grade = MT_GRADE_EARLY_GAP; /* WIDE GAP */
-                    st->strafe_fb_ts = now_ms;
-                }
+                mt_record_strafe_gap(st, mt_diff32(now_ms, st->a_up_ts), now_ms);
             }
         }
     } else {
-        st->d_up_ts        = now_ms;
-        st->d_up_valid     = true;
-        st->overlap_active = false;
+        st->d_up_ts         = now_ms;
+        st->d_up_valid      = true;
+        st->overlap_active  = false;
+        st->overlap_counted = false;
     }
 }
 
@@ -201,8 +216,10 @@ void mt_on_space(mt_state_t *st, bool trainer_live, bool pressed, uint32_t now_m
     /* 1. Check Jumpbug vs Crouch-Jump Sync against LCtrl */
     if (!st->ctrl_held && since_ctrl_up <= 45U) {
         /* Attempted Jumpbug (-Ctrl right before +Space) */
+        if (st->stats.jb_attempts < 65535U) st->stats.jb_attempts++;
         if (since_ctrl_up >= 1U && since_ctrl_up <= 16U) {
             st->cj_grade = MT_GRADE_JUMPBUG; /* Neon Magenta: 1-tick Jumpbug sync! */
+            if (st->stats.jb_hits < 65535U) st->stats.jb_hits++;
         } else {
             st->cj_grade = MT_GRADE_LATE_OVERLAP; /* Red: Released Ctrl too early (>16 ms) or 0 ms */
         }
@@ -210,12 +227,15 @@ void mt_on_space(mt_state_t *st, bool trainer_live, bool pressed, uint32_t now_m
     } else if (st->ctrl_held) {
         if (st->bhop_airborne && mt_diff32(now_ms, st->bhop_takeoff_ts) > 400U) {
             /* Landed mid-bhop with Ctrl still held -> Failed Jumpbug (still ducked) */
+            if (st->stats.jb_attempts < 65535U) st->stats.jb_attempts++;
             st->cj_grade = MT_GRADE_LATE_OVERLAP;
             st->cj_fb_ts = now_ms;
         } else if (since_ctrl_down <= 120U) {
             /* Standing Takeoff Crouch-Jump (+Ctrl before +Space) */
+            if (st->stats.cj_attempts < 65535U) st->stats.cj_attempts++;
             if (since_ctrl_down >= 4U && since_ctrl_down <= 28U) {
                 st->cj_grade = MT_GRADE_PERF; /* Emerald: Crisp 1-tick 66-unit Crouch-Jump */
+                if (st->stats.cj_perf < 65535U) st->stats.cj_perf++;
             } else {
                 st->cj_grade = MT_GRADE_WARN; /* Amber: Pre-crouched too early (>28 ms) or 0-3 ms */
             }
@@ -229,11 +249,16 @@ void mt_on_space(mt_state_t *st, bool trainer_live, bool pressed, uint32_t now_m
         uint32_t target = (st->ctrl_held || since_ctrl_up <= 30U) ? BHOP_AIRTIME_CROUCH_MS : BHOP_AIRTIME_STAND_MS;
 
         if (dt >= 450U && dt <= 1000U) {
+            if (st->stats.bhop_attempts < 65535U) st->stats.bhop_attempts++;
             int32_t err = (int32_t)dt - (int32_t)target;
             if (err >= -BHOP_PERF_WINDOW_MS && err <= BHOP_PERF_WINDOW_MS) {
                 st->bhop_grade = MT_GRADE_PERF;
+                if (st->stats.bhop_perf < 65535U) st->stats.bhop_perf++;
                 if (st->bhop_streak < 255U) {
                     st->bhop_streak++;
+                }
+                if (st->bhop_streak > st->stats.bhop_best_streak) {
+                    st->stats.bhop_best_streak = st->bhop_streak;
                 }
             } else if (err < -BHOP_PERF_WINDOW_MS) {
                 st->bhop_grade  = MT_GRADE_EARLY_GAP;

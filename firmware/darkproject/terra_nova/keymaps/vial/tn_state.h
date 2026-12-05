@@ -37,14 +37,94 @@ enum tn_keycodes {
     TN_DEB_TOG,
     TN_KANAGAWA,
     CS_TRAINER_TOG,
+    TN_THEME_NEXT,
+    TN_DEB_MS,
 };
 
 /* Debounce runtime modes (RAM-only) */
-#define TN_DEB_ASYM_EAGER_DEFER 0 /* Default: 0ms press + 5ms defer release (g3ms Moonstone) */
-#define TN_DEB_SYM_EAGER        1 /* 0ms press + 0ms release with 5ms lockout */
+#define TN_DEB_ASYM_EAGER_DEFER 0 /* Default: 0ms press + defer release (g3ms Moonstone) */
+#define TN_DEB_SYM_EAGER        1 /* 0ms press + 0ms release with lockout */
 
-/* Automatic battery brightness scaling (~60% on battery, 100% on USB; RAM-only, zero EEPROM wear) */
-#define TN_BATTERY_BRIGHTNESS_SCALE 154U
+/* Automatic battery brightness scaling (RAM-only, zero EEPROM wear) */
+#define TN_BATTERY_BRIGHTNESS_SCALE 154U /* ~60% on normal battery (>25%) */
+#define TN_BATTERY_ECO_SCALE        102U /* ~40% + 30 FPS eco step at <=25% battery */
+
+/* Switchable Normal Mode Living Seascape themes (RAM-only) */
+typedef enum {
+    TN_THEME_SUNSET = 0, /* Golden Esc sun, apricot/coral/plum sky, golden ocean reflections */
+    TN_THEME_NIGHT  = 1, /* Silver Esc moon, starry midnight sky, silver moonlight reflections */
+    TN_THEME_DAWN   = 2, /* Rose-gold Esc dawn sun, sakura-pink/lavender sky, soft dawn ocean */
+    TN_THEME_COUNT  = 3,
+} tn_seascape_theme_t;
+
+/* Mode-exclusive dynamic RAM arena (loaded on demand when entering Normal vs Game Mode; zero malloc!) */
+#define SEA_MAX_WAVES    8U
+#define SEA_MAX_SPLASHES 8U
+#define SEA_NUM_CLOUDS   3U
+
+typedef struct {
+    int16_t  pos_q4;
+    int16_t  vel_q4;
+    int16_t  amp_q4;
+    uint16_t w_front;
+    uint16_t w_back;
+    uint8_t  decay;
+    bool     active;
+} sea_wave_t;
+
+typedef struct {
+    uint8_t px;
+    uint8_t py;
+    uint8_t energy;
+} sea_splash_t;
+
+typedef struct {
+    int16_t  x_q4;
+    uint8_t  py;
+    uint16_t half_w;
+    uint8_t  speed;
+} sea_cloud_t;
+
+typedef struct {
+    sea_wave_t   waves[SEA_MAX_WAVES];
+    sea_splash_t splashes[SEA_MAX_SPLASHES];
+    sea_cloud_t  clouds[SEA_NUM_CLOUDS];
+    uint32_t     sea_timer;
+    uint32_t     big_wave_ts;
+    uint16_t     typing_energy;
+    uint16_t     splash_col_mask; /* 16-bit column occupancy bitmask for O(1) splash rejection */
+    uint8_t      cloud_div;
+    uint8_t      swell_phase;
+    uint8_t      chop_phase;
+    uint8_t      sun_phase;
+    uint8_t      splash_cursor;
+} tn_seascape_ram_t;
+
+typedef struct {
+    uint8_t hp_pct;    /* 0 = unused, 1..100 live CS2 HP */
+    uint8_t flash_lvl; /* 0..255 live CS2 flashbang intensity */
+    bool    ammo_low;  /* True when active mag < 25% */
+} tn_cs2_gsi_ext_t;
+
+typedef struct {
+    mt_state_t       mt;
+    tn_cs2_gsi_ext_t gsi;
+} tn_game_ram_t;
+
+typedef enum {
+    TN_RAM_NONE     = 0,
+    TN_RAM_SEASCAPE = 1,
+    TN_RAM_GAME     = 2,
+} tn_ram_owner_t;
+
+typedef union {
+    tn_seascape_ram_t sea;
+    tn_game_ram_t     game;
+} tn_mode_ram_t;
+
+/* Shared mode-exclusive RAM overlay (owned by keymap.c) */
+extern tn_mode_ram_t  g_tn_mode_ram;
+extern tn_ram_owner_t g_tn_ram_owner;
 
 /* Shared visual globals consumed by rgb_matrix_user.inc (all RAM-only, zero EEPROM wear) */
 extern bool    vis_hw_game_mode;     /* Physical top-edge C9 switch (Mac detent = Gaming ON) */
@@ -60,6 +140,7 @@ extern uint8_t vis_active_slot;      /* Live CS2 weapon slot (1..5) */
 
 /* Defined inside rgb_matrix_user.inc when RGB_MATRIX_CUSTOM_USER is enabled */
 void kanagawa_inject_ripple(uint8_t row, uint8_t col, bool big_wave);
+void kanagawa_init_seascape_ram(tn_seascape_ram_t *sea);
 
 /* Runtime getters/setters in RAM for rgb_shaders.c, rawhid_vendor.c, and custom_debounce.c */
 bool                tn_is_gaming_mode(void);
@@ -67,14 +148,27 @@ bool                tn_is_bat_bar_active(void);
 bool                tn_is_rgb_user_off(void);
 bool                tn_is_boot_holding(void);
 bool                tn_is_eeclr_holding(void);
+bool                tn_is_macro_recording(void);
+bool                tn_is_eco_battery(void);
 uint8_t             tn_get_effective_brightness(void);
 uint8_t             tn_get_socd_flags(void);
+void                tn_set_socd_modes(socd_mode_t ad_mode, socd_mode_t ws_mode);
 void                tn_set_socd_flags(bool ad_en, bool ws_en);
 uint8_t             tn_get_debounce_mode(void);
 void                tn_set_debounce_mode(uint8_t mode);
+uint8_t             tn_get_debounce_ms(void);
+void                tn_set_debounce_ms(uint8_t ms);
 void                tn_set_app_layer(uint8_t layer);
 uint8_t             tn_get_app_layer(void);
 void                tn_set_tactical_state(bool game_active, uint8_t active_slot, uint8_t c4_leds);
+void                tn_set_cs2_gsi_ext(uint8_t flags, uint8_t hp_pct, uint8_t flash_lvl);
 bool                tn_is_tactical_active(void);
+tn_seascape_theme_t tn_get_seascape_theme(void);
+void                tn_set_seascape_theme(uint8_t theme);
 const socd_state_t *tn_get_socd_state(void);
 const mt_state_t   *tn_get_mt_state(void);
+void                tn_get_mt_session_stats(mt_session_stats_t *out);
+void                tn_reset_mt_session_stats(void);
+void                tn_trigger_radio_pulse(uint8_t dev);
+bool                tn_get_radio_pulse(uint8_t *dev_out);
+bool                tn_get_app_layer_pulse(uint8_t *layer_out);

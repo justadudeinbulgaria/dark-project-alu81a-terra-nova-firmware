@@ -18,17 +18,25 @@ typedef enum {
     SOCD_DIR_POS  = 2, /* D or S */
 } socd_dir_t;
 
+typedef enum {
+    SOCD_MODE_OFF        = 0, /* Raw passthrough */
+    SOCD_MODE_NEUTRAL    = 1, /* Tournament / Valve CS2-legal: simultaneous press outputs NEITHER */
+    SOCD_MODE_LAST_INPUT = 2, /* Snap-Tap: last pressed wins */
+} socd_mode_t;
+
 typedef void (*socd_emit_fn)(uint16_t keycode, bool pressed);
 
 typedef struct {
-    bool       ad_enabled;
-    bool       ws_enabled;
-    bool       a_held;
-    bool       d_held;
-    bool       w_held;
-    bool       s_held;
-    socd_dir_t active_ad;
-    socd_dir_t active_ws;
+    socd_mode_t ad_mode;
+    socd_mode_t ws_mode;
+    bool        ad_enabled; /* Mirrors (ad_mode != SOCD_MODE_OFF) */
+    bool        ws_enabled; /* Mirrors (ws_mode != SOCD_MODE_OFF) */
+    bool        a_held;
+    bool        d_held;
+    bool        w_held;
+    bool        s_held;
+    socd_dir_t  active_ad;
+    socd_dir_t  active_ws;
 } socd_state_t;
 
 typedef struct {
@@ -38,6 +46,7 @@ typedef struct {
 } gui_lock_state_t;
 
 void socd_init(socd_state_t *s);
+void socd_set_modes(socd_state_t *s, socd_mode_t ad_mode, socd_mode_t ws_mode, socd_emit_fn emit);
 void socd_set_enabled(socd_state_t *s, bool ad_en, bool ws_en, socd_emit_fn emit);
 bool socd_process_key(socd_state_t *s, uint16_t keycode, bool pressed, socd_emit_fn emit);
 

@@ -21,7 +21,9 @@
     {"name": "SOCD WS", "title": "Toggle W+S SOCD Cleaner (RAM)", "shortName": "SOCD WS"},
     {"name": "DEBOUNCE", "title": "Toggle g3ms Moonstone Asym vs Sym Eager Debounce (RAM)", "shortName": "DEBOUNCE"},
     {"name": "KANAGAWA", "title": "Activate Kanagawa Tactical RGB Shader (RAM)", "shortName": "KANAGAWA"},
-    {"name": "CS TRAIN", "title": "Toggle CS2 Movement Trainer in Game Mode (RAM)", "shortName": "CS TRAIN"}
+    {"name": "CS TRAIN", "title": "Toggle CS2 Movement Trainer in Game Mode (RAM)", "shortName": "CS TRAIN"},
+    {"name": "SEA THM", "title": "Cycle Seascape Theme: Sunset / Moonlit Night / Sakura Dawn (RAM)", "shortName": "SEA THM"},
+    {"name": "DEB MS", "title": "Cycle Debounce Timing: 5ms / 3ms / 8ms (RAM)", "shortName": "DEB MS"}
   ],
   "layouts": {
     "keymap": [

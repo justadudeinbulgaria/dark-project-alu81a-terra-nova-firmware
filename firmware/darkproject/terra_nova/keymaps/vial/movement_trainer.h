@@ -25,6 +25,20 @@ enum mt_grade {
 };
 
 typedef struct {
+    uint16_t strafe_total;
+    uint16_t strafe_perf;
+    uint16_t strafe_overlaps;
+    uint32_t strafe_gap_sum_ms;
+    uint16_t bhop_attempts;
+    uint16_t bhop_perf;
+    uint8_t  bhop_best_streak;
+    uint16_t cj_attempts;
+    uint16_t cj_perf;
+    uint16_t jb_attempts;
+    uint16_t jb_hits;
+} mt_session_stats_t;
+
+typedef struct {
     bool     trainer_on;
 
     /* Bhop state */
@@ -41,6 +55,7 @@ typedef struct {
     bool     a_up_valid;
     bool     d_up_valid;
     bool     overlap_active;
+    bool     overlap_counted;
     uint32_t a_up_ts;
     uint32_t d_up_ts;
     uint32_t overlap_start_ts;
@@ -61,10 +76,14 @@ typedef struct {
     bool     end_held;
     bool     home_chord_used;
     bool     end_swallowed;
+
+    /* Live RAM-only session accuracy telemetry */
+    mt_session_stats_t stats;
 } mt_state_t;
 
 void mt_init(mt_state_t *st);
 void mt_clear_transient(mt_state_t *st);
+void mt_reset_stats(mt_state_t *st);
 
 /* Returns false when key should be swallowed (Game Mode), true to pass through (Normal Mode) */
 bool mt_toggle(mt_state_t *st, bool hw_game_mode, bool pressed);

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import struct
 import sys
 from pathlib import Path
 
@@ -13,12 +14,17 @@ from terra_nova_ctl import (  # noqa: E402
     CS2GsiTracker,
     TerraNovaHID,
     build_get_status_packet,
+    build_get_trainer_stats_packet,
+    build_reset_trainer_stats_packet,
     build_set_alert_packet,
     build_set_app_layer_packet,
     build_set_runtime_flags_packet,
     build_set_tactical_packet,
+    build_set_theme_packet,
     match_app_layer,
     parse_status_reply,
+    parse_trainer_stats_reply,
+    theme_for_hour,
 )
 
 
@@ -142,3 +148,110 @@ def test_cs2_gsi_tracker_weapon_slots_and_c4_countdown():
         now=140.0,
     )
     assert state == (True, 1, 0)
+
+
+def test_extended_status_3mode_socd_and_v2_fields():
+    # socd_flags: ad_en=1, ws_en=1, ad_mode=1 (NEUTRAL -> bits 3:2 = 01), ws_mode=2 (LAST -> bits 5:4 = 10)
+    socd_byte = 0x01 | 0x02 | (1 << 2) | (2 << 4)
+    raw = bytes(
+        [
+            0xFC, 0x01,
+            2, 0, 0, 72, 0, 1, socd_byte, 0, 1, 1, 0,
+            0xFF, 2,
+            1, 0, 1, 4, 2, 3,
+        ]
+    ) + bytes(11)
+    st = parse_status_reply(raw)
+    assert st is not None
+    assert st.socd_ad is True and st.socd_ad_mode == 1
+    assert st.socd_ws is True and st.socd_ws_mode == 2
+    assert st.usb_powered is True
+    assert st.rgb_user_off is False
+    assert st.trainer_on is True
+    assert st.bhop_streak == 4
+    assert st.seascape_theme == 2
+    assert st.debounce_ms == 3
+
+
+def test_runtime_flags_3mode_socd_debounce_ms_and_theme_packets():
+    p_flags = build_set_runtime_flags_packet(socd_ad="neutral", socd_ws="last", debounce_mode=0, debounce_ms=3)
+    assert len(p_flags) == 32
+    assert p_flags[:6] == bytes([0xFC, 0x04, 1, 2, 0, 3])
+
+    p_tac = build_set_tactical_packet(True, active_slot=1, c4_leds=5, ammo_low=True, hp_pct=18, flash_lvl=210)
+    assert len(p_tac) == 32
+    assert p_tac[:8] == bytes([0xFC, 0x05, 1, 1, 5, 1, 18, 210])
+
+    assert build_set_theme_packet("sunset")[:3] == bytes([0xFC, 0x08, 0])
+    assert build_set_theme_packet("night")[:3] == bytes([0xFC, 0x08, 1])
+    assert build_set_theme_packet("dawn")[:3] == bytes([0xFC, 0x08, 2])
+    assert theme_for_hour(7) == 2
+    assert theme_for_hour(15) == 0
+    assert theme_for_hour(23) == 1
+    assert theme_for_hour(2) == 1
+
+
+def test_trainer_stats_packet_and_decode():
+    assert build_get_trainer_stats_packet()[:2] == bytes([0xFC, 0x06])
+    assert build_reset_trainer_stats_packet()[:2] == bytes([0xFC, 0x07])
+
+    payload = bytes([0xFC, 0x06]) + struct.pack("<HHHIHHBHHHH", 20, 15, 2, 240, 10, 6, 4, 8, 5, 6, 3)
+    payload += bytes(32 - len(payload))
+    stats = parse_trainer_stats_reply(payload)
+    assert stats is not None
+    assert stats.strafe_total == 20
+    assert stats.strafe_perf == 15
+    assert stats.strafe_overlaps == 2
+    assert stats.strafe_gap_sum_ms == 240
+    assert abs(stats.strafe_perf_pct - 75.0) < 1e-6
+    assert abs(stats.strafe_avg_gap_ms - 12.0) < 1e-6
+    assert stats.bhop_attempts == 10 and stats.bhop_perf == 6 and stats.bhop_best_streak == 4
+    assert stats.cj_attempts == 8 and stats.cj_perf == 5
+    assert stats.jb_attempts == 6 and stats.jb_hits == 3
+
+
+def test_cs2_gsi_tracker_extended_ammo_hp_flash():
+    tracker = CS2GsiTracker()
+    tracker.update(
+        {
+            "player": {
+                "state": {"health": 19, "flashed": 180},
+                "weapons": {
+                    "weapon_1": {
+                        "type": "Rifle",
+                        "state": "active",
+                        "ammo_clip": 6,
+                        "ammo_clip_max": 30,
+                    }
+                },
+            },
+            "round": {"phase": "live"},
+        },
+        now=10.0,
+    )
+    assert tracker.last_slot == 1
+    assert tracker.last_ammo_low is True
+    assert tracker.last_hp_pct == 19
+    assert tracker.last_flash_lvl == 180
+
+    # Full magazine + healthy + unblinded clears alerts
+    tracker.update(
+        {
+            "player": {
+                "state": {"health": 100, "flashed": 0},
+                "weapons": {
+                    "weapon_1": {
+                        "type": "Rifle",
+                        "state": "active",
+                        "ammo_clip": 25,
+                        "ammo_clip_max": 30,
+                    }
+                },
+            },
+            "round": {"phase": "live"},
+        },
+        now=12.0,
+    )
+    assert tracker.last_ammo_low is False
+    assert tracker.last_hp_pct == 100
+    assert tracker.last_flash_lvl == 0

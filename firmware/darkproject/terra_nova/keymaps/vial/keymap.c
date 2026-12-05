@@ -5,13 +5,20 @@
 #include "tn_state.h"
 #include "socd.h"
 #include "movement_trainer.h"
+#include "keycode_bloom.h"
 #include "rgb_shaders.h"
 #include "rawhid_vendor.h"
 #include "dynamic_keymap.h"
 #include "vial.h"
+#include <string.h>
 
-/* One-time fresh-EEPROM sentinel for seeding Shift+Backspace=Delete into Vial Key Override slot 0 */
-#define TN_EECONFIG_SEED_MAGIC 0x544E0001UL
+/* One-time EEPROM migration sentinel (v1: Shift+Bspc->Del override; v2: seed blank new _FN binds) */
+#define TN_EECONFIG_SEED_V1    0x544E0001UL
+#define TN_EECONFIG_SEED_MAGIC 0x544E0002UL
+
+/* Mutually-exclusive mode RAM overlay (Seascape vs Game Mode never coexist in SRAM; zero malloc!) */
+tn_mode_ram_t  g_tn_mode_ram;
+tn_ram_owner_t g_tn_ram_owner = TN_RAM_NONE;
 
 /* Visual state globals consumed by rgb_matrix_user.inc (all RAM-only) */
 bool    vis_hw_game_mode     = false;
@@ -25,23 +32,94 @@ uint8_t vis_last_ws          = 0;
 uint8_t vis_c4_leds_lit      = 0;
 uint8_t vis_active_slot      = 0;
 
-/* Internal RAM-only runtime state */
-static socd_state_t     g_socd;
-static gui_lock_state_t g_gui_lock;
-static mt_state_t       g_mt;
-static bool             g_bat_bar_active          = false;
-static bool             g_rgb_user_off            = false;
-static bool             g_scrolllock_game_active  = false;
-static bool             g_rawhid_game_active      = false;
-static bool             g_manual_tactical_active  = false;
-static uint8_t          g_app_layer               = 0xFF; /* 0xFF = none */
-static bool             g_stage1_rgb_asleep       = false;
-static bool             g_stage1_rgb_was_enabled  = true;
-static uint32_t         g_os_switch_poll_timer    = 0;
-static deferred_token   g_pair_token              = INVALID_DEFERRED_TOKEN;
-static uint8_t          g_pair_target             = DEVS_USB;
-static deferred_token   g_boot_token              = INVALID_DEFERRED_TOKEN;
-static deferred_token   g_eeclr_token             = INVALID_DEFERRED_TOKEN;
+/* Compile-time 128-bit 2-hash Bloom filter in .rodata (0 B SRAM) for O(1) hot-path rejection
+ * of ordinary typing keys in process_record_user() (0% false negatives guaranteed). */
+static const tn_bloom128_t k_special_kc_bloom = {
+    .lo = TN_BLOOM128_LO_BIT(KC_A)           | TN_BLOOM128_LO_BIT(KC_D)          |
+          TN_BLOOM128_LO_BIT(KC_W)           | TN_BLOOM128_LO_BIT(KC_S)          |
+          TN_BLOOM128_LO_BIT(KC_SPC)         | TN_BLOOM128_LO_BIT(KC_HOME)       |
+          TN_BLOOM128_LO_BIT(KC_END)         | TN_BLOOM128_LO_BIT(KC_LCTL)       |
+          TN_BLOOM128_LO_BIT(KC_LGUI)        | TN_BLOOM128_LO_BIT(KC_RGUI)       |
+          TN_BLOOM128_LO_BIT(RM_TOGG)        | TN_BLOOM128_LO_BIT(RM_VALU)       |
+          TN_BLOOM128_LO_BIT(RM_NEXT)        | TN_BLOOM128_LO_BIT(RM_PREV)       |
+          TN_BLOOM128_LO_BIT(QK_BOOT)        | TN_BLOOM128_LO_BIT(EE_CLR)        |
+          TN_BLOOM128_LO_BIT(TN_USB)         | TN_BLOOM128_LO_BIT(TN_2G4)        |
+          TN_BLOOM128_LO_BIT(TN_BT1)         | TN_BLOOM128_LO_BIT(TN_BT2)        |
+          TN_BLOOM128_LO_BIT(TN_BT3)         | TN_BLOOM128_LO_BIT(TN_BT4)        |
+          TN_BLOOM128_LO_BIT(TN_BT5)         | TN_BLOOM128_LO_BIT(TN_BAT_BAR)    |
+          TN_BLOOM128_LO_BIT(TN_OS_TOG)      | TN_BLOOM128_LO_BIT(TN_SOCD_TOG)   |
+          TN_BLOOM128_LO_BIT(TN_SOCD_WS_TOG) | TN_BLOOM128_LO_BIT(TN_DEB_TOG)    |
+          TN_BLOOM128_LO_BIT(TN_KANAGAWA)    | TN_BLOOM128_LO_BIT(CS_TRAINER_TOG)|
+          TN_BLOOM128_LO_BIT(TN_THEME_NEXT)  | TN_BLOOM128_LO_BIT(TN_DEB_MS),
+    .hi = TN_BLOOM128_HI_BIT(KC_A)           | TN_BLOOM128_HI_BIT(KC_D)          |
+          TN_BLOOM128_HI_BIT(KC_W)           | TN_BLOOM128_HI_BIT(KC_S)          |
+          TN_BLOOM128_HI_BIT(KC_SPC)         | TN_BLOOM128_HI_BIT(KC_HOME)       |
+          TN_BLOOM128_HI_BIT(KC_END)         | TN_BLOOM128_HI_BIT(KC_LCTL)       |
+          TN_BLOOM128_HI_BIT(KC_LGUI)        | TN_BLOOM128_HI_BIT(KC_RGUI)       |
+          TN_BLOOM128_HI_BIT(RM_TOGG)        | TN_BLOOM128_HI_BIT(RM_VALU)       |
+          TN_BLOOM128_HI_BIT(RM_NEXT)        | TN_BLOOM128_HI_BIT(RM_PREV)       |
+          TN_BLOOM128_HI_BIT(QK_BOOT)        | TN_BLOOM128_HI_BIT(EE_CLR)        |
+          TN_BLOOM128_HI_BIT(TN_USB)         | TN_BLOOM128_HI_BIT(TN_2G4)        |
+          TN_BLOOM128_HI_BIT(TN_BT1)         | TN_BLOOM128_HI_BIT(TN_BT2)        |
+          TN_BLOOM128_HI_BIT(TN_BT3)         | TN_BLOOM128_HI_BIT(TN_BT4)        |
+          TN_BLOOM128_HI_BIT(TN_BT5)         | TN_BLOOM128_HI_BIT(TN_BAT_BAR)    |
+          TN_BLOOM128_HI_BIT(TN_OS_TOG)      | TN_BLOOM128_HI_BIT(TN_SOCD_TOG)   |
+          TN_BLOOM128_HI_BIT(TN_SOCD_WS_TOG) | TN_BLOOM128_HI_BIT(TN_DEB_TOG)    |
+          TN_BLOOM128_HI_BIT(TN_KANAGAWA)    | TN_BLOOM128_HI_BIT(CS_TRAINER_TOG)|
+          TN_BLOOM128_HI_BIT(TN_THEME_NEXT)  | TN_BLOOM128_HI_BIT(TN_DEB_MS),
+};
+
+/* Compact always-resident runtime state (all RAM-only) */
+static socd_state_t        g_socd;
+static gui_lock_state_t    g_gui_lock;
+static mt_session_stats_t  g_saved_mt_stats; /* Preserved across Game -> Normal overlay swap */
+static socd_mode_t         g_game_ad_socd_pref       = SOCD_MODE_NEUTRAL; /* Valve/CS2-legal default */
+static socd_mode_t         g_game_ws_socd_pref       = SOCD_MODE_OFF;
+static tn_seascape_theme_t g_seascape_theme          = TN_THEME_SUNSET;
+static bool                g_trainer_pref_on         = false;
+static bool                g_bat_bar_active          = false;
+static bool                g_rgb_user_off            = false;
+static bool                g_scrolllock_game_active  = false;
+static bool                g_rawhid_game_active      = false;
+static bool                g_manual_tactical_active  = false;
+static uint8_t             g_app_layer               = 0xFF; /* 0xFF = none */
+static bool                g_stage1_rgb_asleep       = false;
+static bool                g_stage1_rgb_was_enabled  = true;
+static uint32_t            g_os_switch_poll_timer    = 0;
+static deferred_token      g_pair_token              = INVALID_DEFERRED_TOKEN;
+static uint8_t             g_pair_target             = DEVS_USB;
+static deferred_token      g_boot_token              = INVALID_DEFERRED_TOKEN;
+static deferred_token      g_eeclr_token             = INVALID_DEFERRED_TOKEN;
+static bool                g_radio_pulse_active      = false;
+static uint8_t             g_radio_pulse_dev         = DEVS_USB;
+static uint32_t            g_radio_pulse_ts          = 0;
+static bool                g_app_pulse_active        = false;
+static uint8_t             g_app_pulse_layer         = _USER0;
+static uint32_t            g_app_pulse_ts            = 0;
+static bool                g_macro_recording         = false;
+
+static void tn_load_mode_ram(bool game_mode) {
+    if (game_mode) {
+        if (g_tn_ram_owner == TN_RAM_GAME) {
+            return;
+        }
+        memset(&g_tn_mode_ram.game, 0, sizeof(g_tn_mode_ram.game));
+        mt_init(&g_tn_mode_ram.game.mt);
+        g_tn_mode_ram.game.mt.trainer_on = g_trainer_pref_on;
+        g_tn_mode_ram.game.mt.stats      = g_saved_mt_stats;
+        g_tn_ram_owner                   = TN_RAM_GAME;
+    } else {
+        if (g_tn_ram_owner == TN_RAM_SEASCAPE) {
+            return;
+        }
+        if (g_tn_ram_owner == TN_RAM_GAME) {
+            g_saved_mt_stats  = g_tn_mode_ram.game.mt.stats;
+            g_trainer_pref_on = g_tn_mode_ram.game.mt.trainer_on;
+        }
+        kanagawa_init_seascape_ram(&g_tn_mode_ram.sea);
+        g_tn_ram_owner = TN_RAM_SEASCAPE;
+    }
+}
 
 static uint32_t boot_hold_cb(uint32_t trigger_time, void *cb_arg) {
     (void)trigger_time;
@@ -88,27 +166,30 @@ static void tn_toggle_manual_tactical(void) {
         g_scrolllock_game_active = false;
         vis_c4_leds_lit          = 0;
         vis_active_slot          = 0;
+        if (g_tn_ram_owner == TN_RAM_GAME) {
+            memset(&g_tn_mode_ram.game.gsi, 0, sizeof(g_tn_mode_ram.game.gsi));
+        }
     } else {
         g_manual_tactical_active = true;
     }
     tn_refresh_game_active_flag();
 }
 
-static void tn_apply_gaming_mode(bool on) {
-    if (on == vis_hw_game_mode) {
+static void tn_apply_gaming_mode(bool on, bool force) {
+    if (!force && on == vis_hw_game_mode) {
         return;
     }
     vis_hw_game_mode = on;
     wireless_set_gaming_mode(on);
+    tn_load_mode_ram(on);
 
     if (on) {
         layer_on(_GAME);
         gui_lock_set(&g_gui_lock, true);
-        socd_set_enabled(&g_socd, true, g_socd.ws_enabled, socd_emit_cb);
+        socd_set_modes(&g_socd, g_game_ad_socd_pref, g_game_ws_socd_pref, socd_emit_cb);
     } else {
-        socd_set_enabled(&g_socd, false, false, socd_emit_cb);
+        socd_set_modes(&g_socd, SOCD_MODE_OFF, SOCD_MODE_OFF, socd_emit_cb);
         gui_lock_set(&g_gui_lock, false);
-        mt_clear_transient(&g_mt);
         layer_off(_GAME);
     }
     tn_sync_visual_strafe();
@@ -144,25 +225,70 @@ bool tn_is_eeclr_holding(void) {
     return g_eeclr_token != INVALID_DEFERRED_TOKEN;
 }
 
+bool tn_is_macro_recording(void) {
+    return g_macro_recording;
+}
+
+#ifdef DYNAMIC_MACRO_ENABLE
+bool dynamic_macro_record_start_user(int8_t direction) {
+    (void)direction;
+    g_macro_recording = true;
+    return true;
+}
+
+bool dynamic_macro_record_end_user(int8_t direction) {
+    (void)direction;
+    g_macro_recording = false;
+    return true;
+}
+#endif
+
+bool tn_is_eco_battery(void) {
+    if (terra_nova_is_usb_powered() || terra_nova_is_charging()) {
+        return false;
+    }
+    uint8_t pct = terra_nova_get_battery_pct();
+    return (pct > 0U && pct <= 25U);
+}
+
 uint8_t tn_get_effective_brightness(void) {
     uint8_t v = rgb_matrix_get_val();
     if (!terra_nova_is_usb_powered()) {
-        uint8_t scaled = (uint8_t)(((uint16_t)v * TN_BATTERY_BRIGHTNESS_SCALE) >> 8);
-        if (scaled < 24U && v > 0U) {
-            scaled = 24U;
+        uint8_t scale  = tn_is_eco_battery() ? TN_BATTERY_ECO_SCALE : TN_BATTERY_BRIGHTNESS_SCALE;
+        uint8_t scaled = (uint8_t)(((uint16_t)v * scale) >> 8);
+        if (scaled < 20U && v > 0U) {
+            scaled = 20U;
         }
         return scaled;
     }
     return v;
 }
 
+/* Backward-compatible SOCD bitfield:
+ * bit 0: ad_enabled, bit 1: ws_enabled, bits 3:2: ad_mode (0..2), bits 5:4: ws_mode (0..2) */
 uint8_t tn_get_socd_flags(void) {
-    return (uint8_t)((g_socd.ad_enabled ? 0x01U : 0x00U) | (g_socd.ws_enabled ? 0x02U : 0x00U));
+    uint8_t f = 0;
+    if (g_socd.ad_enabled) f |= 0x01U;
+    if (g_socd.ws_enabled) f |= 0x02U;
+    f |= (uint8_t)(((uint8_t)g_socd.ad_mode & 0x03U) << 2);
+    f |= (uint8_t)(((uint8_t)g_socd.ws_mode & 0x03U) << 4);
+    return f;
+}
+
+void tn_set_socd_modes(socd_mode_t ad_mode, socd_mode_t ws_mode) {
+    if (ad_mode > SOCD_MODE_LAST_INPUT) ad_mode = SOCD_MODE_OFF;
+    if (ws_mode > SOCD_MODE_LAST_INPUT) ws_mode = SOCD_MODE_OFF;
+    if (vis_hw_game_mode) {
+        g_game_ad_socd_pref = ad_mode;
+        g_game_ws_socd_pref = ws_mode;
+    }
+    socd_set_modes(&g_socd, ad_mode, ws_mode, socd_emit_cb);
+    tn_sync_visual_strafe();
 }
 
 void tn_set_socd_flags(bool ad_en, bool ws_en) {
-    socd_set_enabled(&g_socd, ad_en, ws_en, socd_emit_cb);
-    tn_sync_visual_strafe();
+    tn_set_socd_modes(ad_en ? SOCD_MODE_LAST_INPUT : SOCD_MODE_OFF,
+                      ws_en ? SOCD_MODE_LAST_INPUT : SOCD_MODE_OFF);
 }
 
 const socd_state_t *tn_get_socd_state(void) {
@@ -170,7 +296,70 @@ const socd_state_t *tn_get_socd_state(void) {
 }
 
 const mt_state_t *tn_get_mt_state(void) {
-    return &g_mt;
+    if (g_tn_ram_owner == TN_RAM_GAME) {
+        return &g_tn_mode_ram.game.mt;
+    }
+    return NULL;
+}
+
+void tn_get_mt_session_stats(mt_session_stats_t *out) {
+    if (!out) {
+        return;
+    }
+    if (g_tn_ram_owner == TN_RAM_GAME) {
+        *out = g_tn_mode_ram.game.mt.stats;
+    } else {
+        *out = g_saved_mt_stats;
+    }
+}
+
+void tn_reset_mt_session_stats(void) {
+    memset(&g_saved_mt_stats, 0, sizeof(g_saved_mt_stats));
+    if (g_tn_ram_owner == TN_RAM_GAME) {
+        mt_reset_stats(&g_tn_mode_ram.game.mt);
+    }
+}
+
+tn_seascape_theme_t tn_get_seascape_theme(void) {
+    return g_seascape_theme;
+}
+
+void tn_set_seascape_theme(uint8_t theme) {
+    g_seascape_theme = (tn_seascape_theme_t)(theme % (uint8_t)TN_THEME_COUNT);
+}
+
+void tn_trigger_radio_pulse(uint8_t dev) {
+    g_radio_pulse_dev    = dev;
+    g_radio_pulse_ts     = sync_timer_read32();
+    g_radio_pulse_active = true;
+}
+
+bool tn_get_radio_pulse(uint8_t *dev_out) {
+    if (!g_radio_pulse_active) {
+        return false;
+    }
+    if (sync_timer_elapsed32(g_radio_pulse_ts) >= 800U) {
+        g_radio_pulse_active = false;
+        return false;
+    }
+    if (dev_out) {
+        *dev_out = g_radio_pulse_dev;
+    }
+    return true;
+}
+
+bool tn_get_app_layer_pulse(uint8_t *layer_out) {
+    if (!g_app_pulse_active) {
+        return false;
+    }
+    if (sync_timer_elapsed32(g_app_pulse_ts) >= 600U) {
+        g_app_pulse_active = false;
+        return false;
+    }
+    if (layer_out) {
+        *layer_out = g_app_pulse_layer;
+    }
+    return true;
 }
 
 void tn_set_app_layer(uint8_t layer) {
@@ -178,8 +367,11 @@ void tn_set_app_layer(uint8_t layer) {
         layer_off(g_app_layer);
     }
     if (layer >= _USER0 && layer < DYNAMIC_KEYMAP_LAYER_COUNT) {
-        g_app_layer = layer;
+        g_app_layer        = layer;
         layer_on(g_app_layer);
+        g_app_pulse_layer  = layer;
+        g_app_pulse_ts     = sync_timer_read32();
+        g_app_pulse_active = true;
     } else {
         g_app_layer = 0xFF;
     }
@@ -196,12 +388,31 @@ void tn_set_tactical_state(bool game_active, uint8_t active_slot, uint8_t c4_led
     if (!game_active) {
         vis_active_slot = 0;
         vis_c4_leds_lit = 0;
+        if (g_tn_ram_owner == TN_RAM_GAME) {
+            memset(&g_tn_mode_ram.game.gsi, 0, sizeof(g_tn_mode_ram.game.gsi));
+        }
     }
     tn_refresh_game_active_flag();
 }
 
+void tn_set_cs2_gsi_ext(uint8_t flags, uint8_t hp_pct, uint8_t flash_lvl) {
+    if (g_tn_ram_owner != TN_RAM_GAME) {
+        return;
+    }
+    g_tn_mode_ram.game.gsi.ammo_low  = (flags & 0x01U) != 0U;
+    g_tn_mode_ram.game.gsi.hp_pct    = (hp_pct <= 100U) ? hp_pct : 100U;
+    g_tn_mode_ram.game.gsi.flash_lvl = flash_lvl;
+}
+
 bool tn_is_tactical_active(void) {
     return vis_ghub_game_active;
+}
+
+/* Pulse active channel indicator for 0.8 s whenever radio transport changes */
+void wireless_devs_change_user(uint8_t old_devs, uint8_t new_devs, bool reset) {
+    (void)old_devs;
+    (void)reset;
+    tn_trigger_radio_pulse(new_devs);
 }
 
 static uint32_t pair_timeout_cb(uint32_t trigger_time, void *cb_arg) {
@@ -267,12 +478,12 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 
     /* Layer 3: Momentary Fn Layer */
     [_FN] = LAYOUT_ansi_81(
-        TN_BAT_BAR,  KC_BRID,     KC_BRIU,        _______,    _______,    _______, _______, KC_MPRV, KC_MPLY, KC_MNXT, KC_MUTE, KC_VOLD, KC_VOLU, EE_CLR,
-        _______,     TN_BT1,      TN_BT2,         TN_BT3,     TN_2G4,     TN_USB,  TN_BT4,  TN_BT5,  _______, _______, _______, _______, _______, QK_BOOT, RM_TOGG,
-        _______,     QK_REP,      QK_AREP,        _______,    _______,    _______, _______, _______, _______, _______, KC_PSCR, KC_SCRL, KC_PAUS, _______, RM_NEXT,
-        CW_TOGG,     _______,     _______,        _______,    _______,    _______, _______, _______, TN_KANAGAWA, _______, _______, _______, _______, RM_PREV,
-        _______,     TN_SOCD_TOG, TN_SOCD_WS_TOG, TN_DEB_TOG, _______,    _______, _______, TN_OS_TOG, _______, _______, _______, _______, RM_VALU, _______,
-        _______,     GU_TOGG,     _______,        _______,                _______, _______, RM_SPDD, RM_VALD, RM_SPDU
+        TN_BAT_BAR,  KC_BRID,     KC_BRIU,        _______,    DM_REC1,    DM_PLY1, DM_RSTP, KC_MPRV,       KC_MPLY,     KC_MNXT, KC_MUTE, KC_VOLD, KC_VOLU, EE_CLR,
+        _______,     TN_BT1,      TN_BT2,         TN_BT3,     TN_2G4,     TN_USB,  TN_BT4,  TN_BT5,        _______,     _______, _______, _______, _______, QK_BOOT, RM_TOGG,
+        _______,     QK_REP,      QK_AREP,        _______,    _______,    _______, _______, _______,       _______,     _______, KC_PSCR, KC_SCRL, KC_PAUS, _______, RM_NEXT,
+        CW_TOGG,     _______,     _______,        _______,    _______,    _______, _______, TN_THEME_NEXT, TN_KANAGAWA, QK_LLCK, _______, _______, _______, RM_PREV,
+        _______,     TN_SOCD_TOG, TN_SOCD_WS_TOG, TN_DEB_TOG, TN_DEB_MS,  _______, _______, TN_OS_TOG,     _______,     _______, _______, _______, RM_VALU, _______,
+        _______,     GU_TOGG,     _______,        _______,                _______, _______, RM_SPDD,       RM_VALD,     RM_SPDU
     ),
 
     /* Layers 4..9: Free Vial / RawHID app profile layers */
@@ -338,39 +549,54 @@ const char chordal_hold_layout[MATRIX_ROWS][MATRIX_COLS] PROGMEM = LAYOUT_ansi_8
 );
 #endif
 
+static void tn_seed_fn_slot_if_blank(uint8_t row, uint8_t col, uint16_t kc) {
+    if (dynamic_keymap_get_keycode(_FN, row, col) == KC_TRNS) {
+        dynamic_keymap_set_keycode(_FN, row, col, kc);
+    }
+}
+
 static void tn_seed_default_key_overrides_once(void) {
-#ifdef VIAL_KEY_OVERRIDE_ENABLE
-    if (eeconfig_read_user() == TN_EECONFIG_SEED_MAGIC) {
+    uint32_t magic = eeconfig_read_user();
+    if (magic == TN_EECONFIG_SEED_MAGIC) {
         return;
     }
-    /* Pre-wire Shift + Backspace = Delete in Vial Key Override slot 0 (editable in Vial GUI) */
-    vial_key_override_entry_t ko = {
-        .trigger           = KC_BSPC,
-        .replacement       = KC_DEL,
-        .layers            = 0xFFFF,
-        .trigger_mods      = MOD_MASK_SHIFT,
-        .negative_mod_mask = 0,
-        .suppressed_mods   = MOD_MASK_SHIFT,
-        .options           = vial_ko_option_activation_trigger_down |
-                             vial_ko_option_activation_required_mod_down |
-                             vial_ko_option_activation_negative_mod_up |
-                             vial_ko_enabled,
-    };
-    dynamic_keymap_set_key_override(0, &ko);
-    vial_init();
-    eeconfig_update_user(TN_EECONFIG_SEED_MAGIC);
+#ifdef VIAL_KEY_OVERRIDE_ENABLE
+    if (magic != TN_EECONFIG_SEED_V1) {
+        vial_key_override_entry_t ko = {
+            .trigger           = KC_BSPC,
+            .replacement       = KC_DEL,
+            .layers            = 0xFFFF,
+            .trigger_mods      = MOD_MASK_SHIFT,
+            .negative_mod_mask = 0,
+            .suppressed_mods   = MOD_MASK_SHIFT,
+            .options           = vial_ko_option_activation_trigger_down |
+                                 vial_ko_option_activation_required_mod_down |
+                                 vial_ko_option_activation_negative_mod_up |
+                                 vial_ko_enabled,
+        };
+        dynamic_keymap_set_key_override(0, &ko);
+        vial_init();
+    }
 #endif
+    /* Non-destructively populate newly added _FN binds ONLY where still blank (KC_TRNS) */
+    tn_seed_fn_slot_if_blank(0, 4, DM_REC1);       /* Fn + F4: Record Dynamic Macro 1 */
+    tn_seed_fn_slot_if_blank(0, 5, DM_PLY1);       /* Fn + F5: Play Dynamic Macro 1 */
+    tn_seed_fn_slot_if_blank(0, 6, DM_RSTP);       /* Fn + F6: Stop Macro Recording */
+    tn_seed_fn_slot_if_blank(3, 7, TN_THEME_NEXT); /* Fn + J:  Cycle Seascape Theme */
+    tn_seed_fn_slot_if_blank(3, 9, QK_LLCK);       /* Fn + L:  Layer Lock */
+    tn_seed_fn_slot_if_blank(4, 4, TN_DEB_MS);     /* Fn + V:  Cycle Debounce Window (5/3/8 ms) */
+    eeconfig_update_user(TN_EECONFIG_SEED_MAGIC);
 }
 
 void keyboard_post_init_user(void) {
     socd_init(&g_socd);
     gui_lock_init(&g_gui_lock);
-    mt_init(&g_mt);
+    memset(&g_saved_mt_stats, 0, sizeof(g_saved_mt_stats));
 
     tn_seed_default_key_overrides_once();
 
-    /* Honor physical C9 switch immediately on cold boot (RAM-only) */
-    tn_apply_gaming_mode(terra_nova_read_os_switch_mac_detent());
+    /* Load ONLY the active mode's RAM overlay on cold boot (zero wasted SRAM) */
+    tn_apply_gaming_mode(terra_nova_read_os_switch_mac_detent(), true);
 
     /* Ensure RGB engine is enabled and activate Kanagawa Tactical shader in RAM only (zero EEPROM wear) */
     g_rgb_user_off = false;
@@ -382,12 +608,14 @@ void housekeeping_task_user(void) {
     /* Poll physical top-edge C9 Win/Mac switch every 10 ms (RAM-only) */
     if (sync_timer_elapsed32(g_os_switch_poll_timer) >= 10) {
         g_os_switch_poll_timer = sync_timer_read32();
-        tn_apply_gaming_mode(terra_nova_read_os_switch_mac_detent());
+        tn_apply_gaming_mode(terra_nova_read_os_switch_mac_detent(), false);
     }
 
-    /* Update CS2 Movement Trainer timers (bhop chain timeout + live A+D overlap check) */
-    bool trainer_live = (vis_hw_game_mode && vis_ghub_game_active && g_mt.trainer_on);
-    mt_tick(&g_mt, trainer_live, timer_read32());
+    /* Update CS2 Movement Trainer ONLY when Game Mode overlay is loaded in RAM (0 cycles in Normal Mode!) */
+    if (g_tn_ram_owner == TN_RAM_GAME) {
+        bool trainer_live = (vis_hw_game_mode && vis_ghub_game_active && g_tn_mode_ram.game.mt.trainer_on);
+        mt_tick(&g_tn_mode_ram.game.mt, trainer_live, timer_read32());
+    }
 
     /* Two-Stage Sleep Stage 1: turn off RGB + LED power gate after 2 min wireless idle
      * while keeping 2.4GHz/BT radio awake (zero dropped first keypress). */
@@ -406,7 +634,7 @@ void housekeeping_task_user(void) {
 /* G HUB Lua ScrollLock listener (works over both USB and 2.4 GHz wireless) */
 bool led_update_user(led_t led_state) {
     g_scrolllock_game_active = led_state.scroll_lock;
-    if (!g_scrolllock_game_active && !g_rawhid_game_active) {
+    if (!g_scrolllock_game_active && !g_rawhid_game_active && !g_manual_tactical_active) {
         vis_c4_leds_lit = 0;
         vis_active_slot = 0;
     }
@@ -424,9 +652,15 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     /* Wake Stage 1 RGB immediately without dropping the triggering keypress */
     if (record->event.pressed) {
         tn_wake_stage1_rgb_if_asleep();
-        if (!vis_hw_game_mode && !g_rgb_user_off) {
+        if (g_tn_ram_owner == TN_RAM_SEASCAPE && !g_rgb_user_off) {
             kanagawa_inject_ripple(record->event.key.row, record->event.key.col, keycode == KC_SPC);
         }
+    }
+
+    /* O(1) 128-bit Bloom Filter Fast-Path: ~75-85% of ordinary typing keys bypass the entire
+     * switch / GUI-lock / SOCD / Movement Trainer dispatch in ~6 CPU cycles (0% false negatives)! */
+    if (!tn_bloom128_might_contain(&k_special_kc_bloom, keycode)) {
+        return true;
     }
 
     /* Custom keycodes & safety-guarded system binds */
@@ -453,19 +687,22 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
             return false;
         case TN_OS_TOG:
             if (record->event.pressed) {
-                /* Single explicit persistent default-layer switch (Win <-> Mac) */
                 uint8_t next = (get_highest_layer(default_layer_state) == _WIN) ? _MAC : _WIN;
                 set_single_persistent_default_layer(next);
             }
             return false;
         case TN_SOCD_TOG:
             if (record->event.pressed) {
-                tn_set_socd_flags(!g_socd.ad_enabled, g_socd.ws_enabled);
+                /* Cycle A+D SOCD: OFF -> Neutral (Valve/CS2-legal) -> Last-Input (Snap-Tap) -> OFF */
+                socd_mode_t next = (socd_mode_t)(((uint8_t)g_socd.ad_mode + 1U) % 3U);
+                tn_set_socd_modes(next, g_socd.ws_mode);
             }
             return false;
         case TN_SOCD_WS_TOG:
             if (record->event.pressed) {
-                tn_set_socd_flags(g_socd.ad_enabled, !g_socd.ws_enabled);
+                /* Cycle W+S SOCD: OFF -> Neutral -> Last-Input -> OFF */
+                socd_mode_t next = (socd_mode_t)(((uint8_t)g_socd.ws_mode + 1U) % 3U);
+                tn_set_socd_modes(g_socd.ad_mode, next);
             }
             return false;
         case TN_DEB_TOG:
@@ -476,6 +713,14 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
                 tn_set_debounce_mode(next);
             }
             return false;
+        case TN_DEB_MS:
+            if (record->event.pressed) {
+                /* Cycle runtime debounce window: 5 ms -> 3 ms -> 8 ms -> 5 ms (RAM-only) */
+                uint8_t cur  = tn_get_debounce_ms();
+                uint8_t next = (cur == 5U) ? 3U : ((cur == 3U) ? 8U : 5U);
+                tn_set_debounce_ms(next);
+            }
+            return false;
         case TN_KANAGAWA:
             if (record->event.pressed) {
                 g_rgb_user_off = false;
@@ -483,9 +728,13 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
                 rgb_matrix_mode_noeeprom(RGB_MATRIX_CUSTOM_KANAGAWA_TACTICAL);
             }
             return false;
+        case TN_THEME_NEXT:
+            if (record->event.pressed) {
+                g_rgb_user_off = false;
+                tn_set_seascape_theme((uint8_t)g_seascape_theme + 1U);
+            }
+            return false;
         case RM_TOGG:
-            /* Soft RAM-only backlight toggle on keydown: blanks base RGB while keeping
-             * _FN mask, Fn+Esc battery bar, Caps, alerts, and wireless blink alive (zero EEPROM wear). */
             if (record->event.pressed) {
                 if (!rgb_matrix_is_enabled()) {
                     rgb_matrix_enable_noeeprom();
@@ -498,14 +747,12 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
         case RM_VALU:
         case RM_NEXT:
         case RM_PREV:
-            /* Adjusting brightness or effect wakes soft-off backlight immediately */
             if (record->event.pressed && g_rgb_user_off) {
                 g_rgb_user_off = false;
                 rgb_matrix_enable_noeeprom();
             }
             break;
         case QK_BOOT:
-            /* Guard DFU jump behind a 1.5-second hold so brushing Backspace beside Home never drops into DFU */
             if (record->event.pressed) {
                 if (g_boot_token != INVALID_DEFERRED_TOKEN) {
                     cancel_deferred_exec(g_boot_token);
@@ -517,7 +764,6 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
             }
             return false;
         case EE_CLR:
-            /* Guard EEPROM wipe behind a 3-second hold so accidental Fn+Del never erases Vial */
             if (record->event.pressed) {
                 if (g_eeclr_token != INVALID_DEFERRED_TOKEN) {
                     cancel_deferred_exec(g_eeclr_token);
@@ -529,47 +775,54 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
             }
             return false;
         case KC_HOME: {
-            /* Solo tap in Game Mode toggles Movement Trainer; chorded with End toggles CS2 Tactical Mode */
+            if (g_tn_ram_owner != TN_RAM_GAME) {
+                return true;
+            }
             bool tactical_toggled = false;
-            bool pass             = mt_on_home(&g_mt, vis_hw_game_mode, record->event.pressed, &tactical_toggled);
+            bool pass = mt_on_home(&g_tn_mode_ram.game.mt, vis_hw_game_mode, record->event.pressed, &tactical_toggled);
+            g_trainer_pref_on = g_tn_mode_ram.game.mt.trainer_on;
             if (tactical_toggled) {
                 tn_toggle_manual_tactical();
             }
             return pass;
         }
         case KC_END: {
-            /* Chorded with Home in Game Mode toggles CS2 Tactical Mode (swallowed); solo passes End through */
+            if (g_tn_ram_owner != TN_RAM_GAME) {
+                return true;
+            }
             bool tactical_toggled = false;
-            bool pass             = mt_on_end(&g_mt, vis_hw_game_mode, record->event.pressed, &tactical_toggled);
+            bool pass = mt_on_end(&g_tn_mode_ram.game.mt, vis_hw_game_mode, record->event.pressed, &tactical_toggled);
             if (tactical_toggled) {
                 tn_toggle_manual_tactical();
             }
             return pass;
         }
         case CS_TRAINER_TOG:
-            /* Rebindable Vial Movement Trainer toggle (active in Game Mode, always swallowed) */
-            (void)mt_toggle(&g_mt, vis_hw_game_mode, record->event.pressed);
+            if (g_tn_ram_owner == TN_RAM_GAME) {
+                (void)mt_toggle(&g_tn_mode_ram.game.mt, vis_hw_game_mode, record->event.pressed);
+                g_trainer_pref_on = g_tn_mode_ram.game.mt.trainer_on;
+            }
             return false;
         default:
             break;
     }
 
-    /* Observe physical A / D / LCtrl / Space BEFORE SOCD cleaner so strafe sync sees raw inputs */
-    {
+    /* Observe physical A / D / LCtrl / Space ONLY when Game Mode RAM overlay is active */
+    if (g_tn_ram_owner == TN_RAM_GAME) {
         uint32_t now          = timer_read32();
-        bool     trainer_live = (vis_hw_game_mode && vis_ghub_game_active && g_mt.trainer_on);
+        bool     trainer_live = (vis_hw_game_mode && vis_ghub_game_active && g_tn_mode_ram.game.mt.trainer_on);
         switch (keycode) {
             case KC_A:
-                mt_on_a(&g_mt, trainer_live, record->event.pressed, now);
+                mt_on_a(&g_tn_mode_ram.game.mt, trainer_live, record->event.pressed, now);
                 break;
             case KC_D:
-                mt_on_d(&g_mt, trainer_live, record->event.pressed, now);
+                mt_on_d(&g_tn_mode_ram.game.mt, trainer_live, record->event.pressed, now);
                 break;
             case KC_LCTL:
-                mt_on_ctrl(&g_mt, record->event.pressed, now);
+                mt_on_ctrl(&g_tn_mode_ram.game.mt, record->event.pressed, now);
                 break;
             case KC_SPC:
-                mt_on_space(&g_mt, trainer_live, record->event.pressed, now);
+                mt_on_space(&g_tn_mode_ram.game.mt, trainer_live, record->event.pressed, now);
                 break;
             default:
                 break;
@@ -581,7 +834,7 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
         return false;
     }
 
-    /* Hardware SOCD cleaner (always tracks physical A/D/W/S so pre-held keys never stick on enable) */
+    /* Hardware 3-mode SOCD cleaner (always tracks physical A/D/W/S so pre-held keys never stick on enable) */
     bool passthrough = socd_process_key(&g_socd, keycode, record->event.pressed, socd_emit_cb);
     tn_sync_visual_strafe();
     return passthrough;

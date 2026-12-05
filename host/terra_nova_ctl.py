@@ -10,16 +10,18 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import math
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import threading
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Union
 
 VENDOR_ID = 0x342D
 PRODUCT_ID = 0xE40B
@@ -34,6 +36,27 @@ CMD_SET_APP_LAYER = 0x02
 CMD_SET_ALERT = 0x03
 CMD_SET_RUNTIME_FLAGS = 0x04
 CMD_SET_TACTICAL = 0x05
+CMD_GET_TRAINER_STATS = 0x06
+CMD_RESET_TRAINER_STATS = 0x07
+CMD_SET_THEME = 0x08
+
+SOCD_MODE_NAMES = {
+    0: "OFF",
+    1: "NEUTRAL",
+    2: "LAST",
+}
+
+THEME_NAMES = {
+    0: "sunset",
+    1: "night",
+    2: "dawn",
+}
+
+THEME_IDS = {
+    "sunset": 0,
+    "night": 1,
+    "dawn": 2,
+}
 
 DEV_NAMES = {
     0: "USB",
@@ -112,12 +135,85 @@ class TerraNovaStatus:
     c4_leds: int
     app_layer: int = 0xFF
     rf_state: int = 0
+    socd_ad_mode: int = 0
+    socd_ws_mode: int = 0
+    usb_powered: bool = True
+    rgb_user_off: bool = False
+    trainer_on: bool = False
+    bhop_streak: int = 0
+    seascape_theme: int = 0
+    debounce_ms: int = 5
+
+
+@dataclass
+class TrainerSessionStats:
+    strafe_total: int
+    strafe_perf: int
+    strafe_overlaps: int
+    strafe_gap_sum_ms: int
+    bhop_attempts: int
+    bhop_perf: int
+    bhop_best_streak: int
+    cj_attempts: int
+    cj_perf: int
+    jb_attempts: int
+    jb_hits: int
+
+    @property
+    def strafe_perf_pct(self) -> float:
+        return (100.0 * self.strafe_perf / self.strafe_total) if self.strafe_total else 0.0
+
+    @property
+    def strafe_avg_gap_ms(self) -> float:
+        return (float(self.strafe_gap_sum_ms) / self.strafe_total) if self.strafe_total else 0.0
+
+    @property
+    def bhop_perf_pct(self) -> float:
+        return (100.0 * self.bhop_perf / self.bhop_attempts) if self.bhop_attempts else 0.0
+
+    @property
+    def cj_perf_pct(self) -> float:
+        return (100.0 * self.cj_perf / self.cj_attempts) if self.cj_attempts else 0.0
 
 
 def _pad32(payload: bytes) -> bytes:
     if len(payload) > REPORT_SIZE:
         raise ValueError(f"RawHID payload exceeds {REPORT_SIZE} bytes")
     return payload + bytes(REPORT_SIZE - len(payload))
+
+
+def _encode_socd_mode(value: Optional[Union[bool, int, str]]) -> int:
+    if value is None:
+        return 0xFF
+    if isinstance(value, bool):
+        return 1 if value else 0
+    if isinstance(value, str):
+        key = value.strip().lower()
+        mapping = {
+            "off": 0,
+            "0": 0,
+            "neutral": 1,
+            "valve": 1,
+            "1": 1,
+            "last": 2,
+            "last_input": 2,
+            "snaptap": 2,
+            "2": 2,
+        }
+        if key not in mapping:
+            raise ValueError(f"Unknown SOCD mode: {value!r}")
+        return mapping[key]
+    return max(0, min(2, int(value)))
+
+
+def theme_for_hour(hour: int) -> int:
+    """Map local clock hour (0..23) to Seascape theme (0=sunset, 1=night, 2=dawn)."""
+    h = int(hour) % 24
+    if 5 <= h <= 10:
+        return THEME_IDS["dawn"]
+    if 11 <= h <= 19:
+        return THEME_IDS["sunset"]
+    return THEME_IDS["night"]
 
 
 def build_get_status_packet() -> bytes:
@@ -145,20 +241,54 @@ def build_set_alert_packet(r: int, g: int, b: int, duration_100ms: int) -> bytes
 
 
 def build_set_runtime_flags_packet(
-    socd_ad: Optional[bool] = None,
-    socd_ws: Optional[bool] = None,
+    socd_ad: Optional[Union[bool, int, str]] = None,
+    socd_ws: Optional[Union[bool, int, str]] = None,
     debounce_mode: Optional[int] = None,
+    debounce_ms: Optional[int] = None,
 ) -> bytes:
-    b_ad = 0xFF if socd_ad is None else (1 if socd_ad else 0)
-    b_ws = 0xFF if socd_ws is None else (1 if socd_ws else 0)
+    b_ad = _encode_socd_mode(socd_ad)
+    b_ws = _encode_socd_mode(socd_ws)
     b_db = 0xFF if debounce_mode is None else (1 if int(debounce_mode) == 1 else 0)
-    return _pad32(bytes([VENDOR_PREFIX, CMD_SET_RUNTIME_FLAGS, b_ad, b_ws, b_db]))
+    b_ms = 0xFF if debounce_ms is None else max(3, min(15, int(debounce_ms)))
+    return _pad32(bytes([VENDOR_PREFIX, CMD_SET_RUNTIME_FLAGS, b_ad, b_ws, b_db, b_ms]))
 
 
-def build_set_tactical_packet(game_active: bool, active_slot: int = 0, c4_leds: int = 0) -> bytes:
+def build_set_tactical_packet(
+    game_active: bool,
+    active_slot: int = 0,
+    c4_leds: int = 0,
+    ammo_low: bool = False,
+    hp_pct: int = 0,
+    flash_lvl: int = 0,
+) -> bytes:
     slot = max(0, min(5, int(active_slot)))
     c4 = max(0, min(12, int(c4_leds)))
-    return _pad32(bytes([VENDOR_PREFIX, CMD_SET_TACTICAL, 1 if game_active else 0, slot, c4]))
+    gsi_flags = 0x01 if ammo_low else 0x00
+    hp = max(0, min(100, int(hp_pct)))
+    flash = max(0, min(255, int(flash_lvl)))
+    return _pad32(bytes([VENDOR_PREFIX, CMD_SET_TACTICAL, 1 if game_active else 0, slot, c4, gsi_flags, hp, flash]))
+
+
+def build_get_trainer_stats_packet() -> bytes:
+    return _pad32(bytes([VENDOR_PREFIX, CMD_GET_TRAINER_STATS]))
+
+
+def build_reset_trainer_stats_packet() -> bytes:
+    return _pad32(bytes([VENDOR_PREFIX, CMD_RESET_TRAINER_STATS]))
+
+
+def build_set_theme_packet(theme: Union[int, str]) -> bytes:
+    if isinstance(theme, str):
+        key = theme.strip().lower()
+        if key == "auto":
+            tid = theme_for_hour(datetime.now().hour)
+        elif key in THEME_IDS:
+            tid = THEME_IDS[key]
+        else:
+            raise ValueError(f"Unknown seascape theme: {theme!r}")
+    else:
+        tid = int(theme) % 3
+    return _pad32(bytes([VENDOR_PREFIX, CMD_SET_THEME, tid]))
 
 
 def parse_status_reply(reply: bytes) -> Optional[TerraNovaStatus]:
@@ -167,6 +297,16 @@ def parse_status_reply(reply: bytes) -> Optional[TerraNovaStatus]:
     if reply[0] != VENDOR_PREFIX or reply[1] != CMD_GET_STATUS:
         return None
     socd_flags = reply[8]
+    socd_ad = bool(socd_flags & 0x01)
+    socd_ws = bool(socd_flags & 0x02)
+    ad_mode = (socd_flags >> 2) & 0x03
+    ws_mode = (socd_flags >> 4) & 0x03
+    if ad_mode == 0 and socd_ad:
+        ad_mode = 2
+    if ws_mode == 0 and socd_ws:
+        ws_mode = 2
+
+    has_ext = len(reply) >= 21 and reply[20] != 0
     return TerraNovaStatus(
         active_layer=reply[2],
         default_os=reply[3],
@@ -174,14 +314,43 @@ def parse_status_reply(reply: bytes) -> Optional[TerraNovaStatus]:
         battery_pct=reply[5],
         charging=bool(reply[6]),
         gaming_mode=bool(reply[7]),
-        socd_ad=bool(socd_flags & 0x01),
-        socd_ws=bool(socd_flags & 0x02),
+        socd_ad=socd_ad,
+        socd_ws=socd_ws,
         debounce_mode=reply[9],
         tactical_active=bool(reply[10]),
         active_slot=reply[11],
         c4_leds=reply[12],
         app_layer=reply[13] if len(reply) > 13 else 0xFF,
         rf_state=reply[14] if len(reply) > 14 else 0,
+        socd_ad_mode=ad_mode,
+        socd_ws_mode=ws_mode,
+        usb_powered=bool(reply[15]) if has_ext else (reply[4] == 0),
+        rgb_user_off=bool(reply[16]) if has_ext else False,
+        trainer_on=bool(reply[17]) if has_ext else False,
+        bhop_streak=reply[18] if has_ext else 0,
+        seascape_theme=reply[19] if has_ext else 0,
+        debounce_ms=reply[20] if has_ext else 5,
+    )
+
+
+def parse_trainer_stats_reply(reply: bytes) -> Optional[TrainerSessionStats]:
+    if not reply or len(reply) < 25:
+        return None
+    if reply[0] != VENDOR_PREFIX or reply[1] != CMD_GET_TRAINER_STATS:
+        return None
+    vals = struct.unpack_from("<HHHIHHBHHHH", reply, 2)
+    return TrainerSessionStats(
+        strafe_total=vals[0],
+        strafe_perf=vals[1],
+        strafe_overlaps=vals[2],
+        strafe_gap_sum_ms=vals[3],
+        bhop_attempts=vals[4],
+        bhop_perf=vals[5],
+        bhop_best_streak=vals[6],
+        cj_attempts=vals[7],
+        cj_perf=vals[8],
+        jb_attempts=vals[9],
+        jb_hits=vals[10],
     )
 
 
@@ -196,27 +365,47 @@ def match_app_layer(app_name: Optional[str], rules: dict[str, int]) -> Optional[
 
 
 class CS2GsiTracker:
-    """Tracks CS2 Game State Integration JSON -> (game_active, active_slot 0..5, c4_leds 0..12)."""
+    """Tracks CS2 Game State Integration JSON -> weapon slot, C4 countdown, low ammo, HP, and flash."""
 
     def __init__(self, c4_duration_s: float = 40.0) -> None:
         self.c4_duration_s = c4_duration_s
         self._bomb_planted_at: Optional[float] = None
         self._last_slot: int = 0
         self._last_seen_at: Optional[float] = None
+        self._last_ammo_low: bool = False
+        self._last_hp_pct: int = 0
+        self._last_flash_lvl: int = 0
 
     def update(self, payload: dict[str, Any], now: Optional[float] = None) -> tuple[bool, int, int]:
         ts = time.monotonic() if now is None else now
         self._last_seen_at = ts
 
         slot = 0
-        weapons = payload.get("player", {}).get("weapons", {})
+        ammo_low = False
+        player = payload.get("player", {})
+        weapons = player.get("weapons", {}) if isinstance(player, dict) else {}
         if isinstance(weapons, dict):
             for w in weapons.values():
                 if isinstance(w, dict) and w.get("state") == "active":
                     wtype = str(w.get("type", "")).strip().lower()
                     slot = WEAPON_TYPE_TO_SLOT.get(wtype, 0)
+                    clip = w.get("ammo_clip")
+                    clip_max = w.get("ammo_clip_max")
+                    if isinstance(clip, (int, float)) and isinstance(clip_max, (int, float)) and clip_max > 0:
+                        ammo_low = (clip * 4) < clip_max
                     break
         self._last_slot = slot
+        self._last_ammo_low = ammo_low
+
+        pstate = player.get("state", {}) if isinstance(player, dict) else {}
+        if isinstance(pstate, dict):
+            hp = pstate.get("health")
+            fl = pstate.get("flashed")
+            self._last_hp_pct = max(0, min(100, int(hp))) if isinstance(hp, (int, float)) else 0
+            self._last_flash_lvl = max(0, min(255, int(fl))) if isinstance(fl, (int, float)) else 0
+        else:
+            self._last_hp_pct = 0
+            self._last_flash_lvl = 0
 
         round_info = payload.get("round", {})
         bomb_state = str(round_info.get("bomb", "")).strip().lower() if isinstance(round_info, dict) else ""
@@ -248,6 +437,18 @@ class CS2GsiTracker:
     @property
     def last_slot(self) -> int:
         return self._last_slot
+
+    @property
+    def last_ammo_low(self) -> bool:
+        return self._last_ammo_low
+
+    @property
+    def last_hp_pct(self) -> int:
+        return self._last_hp_pct
+
+    @property
+    def last_flash_lvl(self) -> int:
+        return self._last_flash_lvl
 
 
 class TerraNovaHID:
@@ -369,16 +570,39 @@ class TerraNovaHID:
 
     def set_runtime_flags(
         self,
-        socd_ad: Optional[bool] = None,
-        socd_ws: Optional[bool] = None,
+        socd_ad: Optional[Union[bool, int, str]] = None,
+        socd_ws: Optional[Union[bool, int, str]] = None,
         debounce_mode: Optional[int] = None,
+        debounce_ms: Optional[int] = None,
     ) -> bool:
-        resp = self.exchange(build_set_runtime_flags_packet(socd_ad, socd_ws, debounce_mode))
+        resp = self.exchange(build_set_runtime_flags_packet(socd_ad, socd_ws, debounce_mode, debounce_ms))
         return bool(resp and resp[0] == VENDOR_PREFIX and resp[1] == CMD_SET_RUNTIME_FLAGS)
 
-    def set_tactical(self, game_active: bool, active_slot: int = 0, c4_leds: int = 0) -> bool:
-        resp = self.exchange(build_set_tactical_packet(game_active, active_slot, c4_leds))
+    def set_tactical(
+        self,
+        game_active: bool,
+        active_slot: int = 0,
+        c4_leds: int = 0,
+        ammo_low: bool = False,
+        hp_pct: int = 0,
+        flash_lvl: int = 0,
+    ) -> bool:
+        resp = self.exchange(
+            build_set_tactical_packet(game_active, active_slot, c4_leds, ammo_low, hp_pct, flash_lvl)
+        )
         return bool(resp and resp[0] == VENDOR_PREFIX and resp[1] == CMD_SET_TACTICAL)
+
+    def get_trainer_stats(self) -> Optional[TrainerSessionStats]:
+        resp = self.exchange(build_get_trainer_stats_packet())
+        return parse_trainer_stats_reply(resp) if resp else None
+
+    def reset_trainer_stats(self) -> bool:
+        resp = self.exchange(build_reset_trainer_stats_packet())
+        return bool(resp and resp[0] == VENDOR_PREFIX and resp[1] == CMD_RESET_TRAINER_STATS)
+
+    def set_theme(self, theme: Union[int, str]) -> bool:
+        resp = self.exchange(build_set_theme_packet(theme))
+        return bool(resp and resp[0] == VENDOR_PREFIX and resp[1] == CMD_SET_THEME)
 
 
 def get_foreground_app() -> Optional[str]:
@@ -473,7 +697,12 @@ def _start_cs2_gsi_server(
     return server
 
 
-def run_daemon(config_path: Optional[Path], gsi_port: Optional[int], poll_s: float) -> int:
+def run_daemon(
+    config_path: Optional[Path],
+    gsi_port: Optional[int],
+    poll_s: float,
+    auto_theme: bool = False,
+) -> int:
     rules: dict[str, int] = {}
     tactical_apps: set[str] = {"cs2.exe", "csgo.exe", "cs2"}
 
@@ -487,22 +716,37 @@ def run_daemon(config_path: Optional[Path], gsi_port: Optional[int], poll_s: flo
     tracker = CS2GsiTracker()
     state_lock = threading.Lock()
     last_layer: Optional[int] = -1  # sentinel
-    last_tactical: tuple[bool, int, int] = (False, 0, 0)
+    last_tactical: tuple[bool, int, int, bool, int, int] = (False, 0, 0, False, 0, 0)
+    last_theme: Optional[int] = None
     gsi_focused = False
 
-    def push_tactical(active: bool, slot: int, c4: int) -> None:
+    def push_tactical(
+        active: bool,
+        slot: int,
+        c4: int,
+        ammo_low: bool = False,
+        hp_pct: int = 0,
+        flash_lvl: int = 0,
+    ) -> None:
         nonlocal last_tactical
-        nxt = (active, slot, c4)
+        nxt = (active, slot, c4, ammo_low, hp_pct, flash_lvl)
         with state_lock:
             if nxt == last_tactical:
                 return
-            if client.set_tactical(active, slot, c4):
+            if client.set_tactical(active, slot, c4, ammo_low, hp_pct, flash_lvl):
                 last_tactical = nxt
 
     def on_gsi_update(active: bool, slot: int, c4: int) -> None:
         with state_lock:
             focused = gsi_focused
-        push_tactical(active and focused, slot, c4)
+        push_tactical(
+            active and focused,
+            slot,
+            c4,
+            tracker.last_ammo_low,
+            tracker.last_hp_pct,
+            tracker.last_flash_lvl,
+        )
 
     server: Optional[HTTPServer] = None
     if gsi_port:
@@ -529,10 +773,23 @@ def run_daemon(config_path: Optional[Path], gsi_port: Optional[int], poll_s: flo
                 if client.set_app_layer(desired_layer):
                     last_layer = desired_layer
 
+            if auto_theme:
+                desired_theme = theme_for_hour(datetime.now().hour)
+                if desired_theme != last_theme:
+                    if client.set_theme(desired_theme):
+                        last_theme = desired_theme
+
             if focused_now:
-                push_tactical(True, tracker.last_slot, tracker.current_c4_leds())
+                push_tactical(
+                    True,
+                    tracker.last_slot,
+                    tracker.current_c4_leds(),
+                    tracker.last_ammo_low,
+                    tracker.last_hp_pct,
+                    tracker.last_flash_lvl,
+                )
             elif was_tactical:
-                push_tactical(False, 0, 0)
+                push_tactical(False, 0, 0, False, 0, 0)
 
             time.sleep(poll_s)
     except KeyboardInterrupt:
@@ -558,25 +815,41 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_alert.add_argument("b", type=int)
     p_alert.add_argument("duration_100ms", type=int, help="Duration in 100ms ticks (e.g. 15 = 1.5s)")
 
-    p_flags = sub.add_parser("flags", help="Set RAM-only SOCD / debounce flags")
-    p_flags.add_argument("--socd-ad", type=int, choices=[0, 1], default=None)
-    p_flags.add_argument("--socd-ws", type=int, choices=[0, 1], default=None)
+    p_flags = sub.add_parser("flags", help="Set RAM-only 3-mode SOCD / debounce flags")
+    p_flags.add_argument("--socd-ad", choices=["0", "1", "2", "off", "neutral", "last"], default=None)
+    p_flags.add_argument("--socd-ws", choices=["0", "1", "2", "off", "neutral", "last"], default=None)
     p_flags.add_argument("--debounce", choices=["asym", "sym"], default=None)
+    p_flags.add_argument("--debounce-ms", type=int, choices=[3, 5, 8], default=None)
 
     p_tac = sub.add_parser("tactical", help="Manually set CS2 tactical display state (RAM)")
     p_tac.add_argument("active", type=int, choices=[0, 1])
     p_tac.add_argument("--slot", type=int, default=0, help="Active weapon slot 0..5")
     p_tac.add_argument("--c4", type=int, default=0, help="C4 countdown LEDs 0..12")
+    p_tac.add_argument("--ammo-low", action="store_true", help="Pulse R key for low magazine (<25%)")
+    p_tac.add_argument("--hp", type=int, default=0, help="Player HP 0..100 (<=25 pulses Esc/~)")
+    p_tac.add_argument("--flash", type=int, default=0, help="Flashbang blind level 0..255")
+
+    p_stats = sub.add_parser("trainer-stats", help="Read live CS2 Movement Trainer session telemetry (RAM)")
+    p_stats.add_argument("--reset", action="store_true", help="Reset session counters after reading")
+
+    p_theme = sub.add_parser("theme", help="Switch Normal Mode Living Seascape theme in RAM")
+    p_theme.add_argument("theme", choices=["sunset", "night", "dawn", "auto"])
 
     p_daemon = sub.add_parser("daemon", help="Run active-window layer switcher + optional CS2 GSI bridge")
     p_daemon.add_argument("--config", type=Path, default=None)
     p_daemon.add_argument("--cs2-gsi-port", type=int, default=59873, help="Local CS2 GSI port (0 to disable)")
     p_daemon.add_argument("--poll", type=float, default=0.35, help="Foreground window poll interval (seconds)")
+    p_daemon.add_argument("--auto-theme", action="store_true", help="Auto-switch Seascape theme by local time of day")
 
     args = ap.parse_args(argv)
 
     if args.cmd == "daemon":
-        return run_daemon(args.config, args.cs2_gsi_port if args.cs2_gsi_port > 0 else None, args.poll)
+        return run_daemon(
+            args.config,
+            args.cs2_gsi_port if args.cs2_gsi_port > 0 else None,
+            args.poll,
+            auto_theme=args.auto_theme,
+        )
 
     client = TerraNovaHID()
     try:
@@ -587,12 +860,18 @@ def main(argv: Optional[list[str]] = None) -> int:
                 return 1
             dev = DEV_NAMES.get(st.transport_dev, f"DEV{st.transport_dev}")
             deb = "asym_eager_defer_pk (Moonstone)" if st.debounce_mode == 0 else "sym_eager_pk"
+            ad_name = SOCD_MODE_NAMES.get(st.socd_ad_mode, str(st.socd_ad_mode))
+            ws_name = SOCD_MODE_NAMES.get(st.socd_ws_mode, str(st.socd_ws_mode))
+            theme_name = THEME_NAMES.get(st.seascape_theme, str(st.seascape_theme))
+            pwr = "USB" if st.usb_powered else ("ECO" if 0 < st.battery_pct <= 25 else "BAT")
             print(
-                f"Transport={dev}  Battery={st.battery_pct}%{' (CHARGING)' if st.charging else ''}  "
+                f"Transport={dev} ({pwr})  Battery={st.battery_pct}%{' (CHARGING)' if st.charging else ''}  "
                 f"Layer={st.active_layer}  BaseOS={'Mac' if st.default_os else 'Win'}\n"
                 f"GamingMode={'ON' if st.gaming_mode else 'OFF'}  "
-                f"SOCD(A+D={'ON' if st.socd_ad else 'OFF'}, W+S={'ON' if st.socd_ws else 'OFF'})  "
-                f"Debounce={deb}\n"
+                f"SOCD(A+D={ad_name}, W+S={ws_name})  "
+                f"Debounce={deb} ({st.debounce_ms}ms)\n"
+                f"SeascapeTheme={theme_name}  RGB={'OFF' if st.rgb_user_off else 'ON'}  "
+                f"Trainer={'ON' if st.trainer_on else 'OFF'} (streak={st.bhop_streak})  "
                 f"Tactical={'ON' if st.tactical_active else 'OFF'}  Slot={st.active_slot}  C4_LEDs={st.c4_leds}/12"
             )
             return 0
@@ -611,15 +890,47 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.cmd == "flags":
             deb = None if args.debounce is None else (0 if args.debounce == "asym" else 1)
             ok = client.set_runtime_flags(
-                socd_ad=None if args.socd_ad is None else bool(args.socd_ad),
-                socd_ws=None if args.socd_ws is None else bool(args.socd_ws),
+                socd_ad=args.socd_ad,
+                socd_ws=args.socd_ws,
                 debounce_mode=deb,
+                debounce_ms=args.debounce_ms,
             )
             print("OK" if ok else "FAILED")
             return 0 if ok else 1
 
         if args.cmd == "tactical":
-            ok = client.set_tactical(bool(args.active), args.slot, args.c4)
+            ok = client.set_tactical(
+                bool(args.active),
+                args.slot,
+                args.c4,
+                ammo_low=args.ammo_low,
+                hp_pct=args.hp,
+                flash_lvl=args.flash,
+            )
+            print("OK" if ok else "FAILED")
+            return 0 if ok else 1
+
+        if args.cmd == "trainer-stats":
+            st = client.get_trainer_stats()
+            if st is None:
+                print("Terra Nova RawHID (0xFF60) not found or no reply.", file=sys.stderr)
+                return 1
+            print(
+                f"Counter-Strafe: {st.strafe_perf}/{st.strafe_total} perfect ({st.strafe_perf_pct:.1f}%)  "
+                f"Overlaps={st.strafe_overlaps}  AvgGap={st.strafe_avg_gap_ms:.1f}ms\n"
+                f"Bhop:           {st.bhop_perf}/{st.bhop_attempts} perfect ({st.bhop_perf_pct:.1f}%)  "
+                f"BestStreak={st.bhop_best_streak}\n"
+                f"Crouch-Jump:    {st.cj_perf}/{st.cj_attempts} perfect ({st.cj_perf_pct:.1f}%)  "
+                f"Jumpbug={st.jb_hits}/{st.jb_attempts}"
+            )
+            if args.reset:
+                ok = client.reset_trainer_stats()
+                print("Reset: OK" if ok else "Reset: FAILED")
+                return 0 if ok else 1
+            return 0
+
+        if args.cmd == "theme":
+            ok = client.set_theme(args.theme)
             print("OK" if ok else "FAILED")
             return 0 if ok else 1
 

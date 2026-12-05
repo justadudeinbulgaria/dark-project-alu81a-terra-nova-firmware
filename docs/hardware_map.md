@@ -123,17 +123,18 @@ Every pin below is **explicitly proven** as an Output or Alternate-Function Outp
 
 ## 8. Final Flash 3 (`darkproject/terra_nova:vial`) Build Metrics & Live Verification
 
-| Metric | Stock V0020 | Flash 1 (`bringup`) | Flash 3 (`vial` Full Custom + Movement Trainer) |
+| Metric | Stock V0020 | Flash 1 (`bringup`) | Flash 3 (`vial` Full Custom + Dynamic Overlay & Bloom Fast-Path) |
 |---|---|---|---|
-| Binary Size (Flash) | 69,184 B | 38,532 B | **61,872 B** (`47.2%` of 128 KB target / `23.6%` of 256 KB die) |
-| SRAM Static (`.data`+`.bss`+stacks) | ~13 KB | 12,856 B (`15,816 B` free) | **22,548 B** (`6,124 B` free below `0x20007000`) |
+| Binary Size (Flash) | 69,184 B | 38,532 B | **65,852 B** (`50.2%` of 128 KB target / `25.1%` of 256 KB die) |
+| SRAM Static (`.data`+`.bss`+stacks) | ~13 KB | 12,856 B (`15,816 B` free) | **23,200 B** (`5,472 B` free below `0x20007000`; 164 B shared Seascape/Game RAM overlay + 0 B SRAM `.rodata` 128-bit Bloom filter) |
 | External SPI NOR EEPROM Logical / Backing | 2,048 B / 4,096 B | 2,048 B / 4,096 B | **8,192 B / 65,536 B** (1× 64 KB block, 8× wear leveling) |
-| Dynamic Layers | 4 | 4 | **10** (`_WIN`, `_MAC`, `_GAME`, `_FN`, `_USER0.._USER5`) |
-| Vial Macro Slots / Buffer Size | 16 / ~783 B | 16 / ~1,100 B | **32 / 5,159 B** (verified live via VIA `0x0C`/`0x0D`) |
+| Dynamic Layers | 4 | 4 | **10** (`_WIN`, `_MAC`, `_GAME`, `_FN`, `_USER0.._USER5`) + Layer Lock (`Fn+L`) |
+| Vial Macro Slots / Buffer Size | 16 / ~783 B | 16 / ~1,100 B | **32 / 5,159 B** + On-the-fly RAM Dynamic Macros (`Fn+F4/F5/F6`, 64-event ring) |
 | Tap Dance / Combos / Key Overrides | Limited | Default | **32 / 32 / 32** (`Shift+Backspace=Delete` seeded in slot 0) |
-| RGB Peak Brightness Cap | 100 / 255 | 200 / 255 | **200 / 255** USB (~60% auto-scaled on battery) + Living Seascape (Sun/Clouds/Sky/Waves) + CS2 Tactical/Trainer |
+| RGB Peak Brightness Cap | 100 / 255 | 200 / 255 | **200 / 255** USB (~60% battery, ~40%/30 FPS eco `<=25%`) + 3-Theme Seascape (`Sunset`/`Night`/`Dawn`) + CS2 Tactical/GSI/Trainer + Radio/App pulses |
+| Competitive Controls | — | — | **3-Mode SOCD** (`OFF`/`Neutral` CS2-legal/`Last-Input`, `Fn+Z`/`Fn+X`) + Movement Trainer live session stats (`0xFC 0x06`/`0x07`) + CS2 GSI HP/Ammo/Flash |
 | Safety Guards | — | — | `Fn+Home` RAM soft-off (keeps `_FN`/status alive); `Fn+Backspace` (`QK_BOOT`) 1.5s hold; `Fn+Del` (`EE_CLR`) 3.0s hold |
-| Debounce Engine | `sym_defer_g` (5 ms) | `sym_defer_g` (5 ms) | **`asym_eager_defer_pk` (5 ms)** default (g3ms Moonstone) + RAM toggle to `sym_eager_pk` |
+| Debounce Engine | `sym_defer_g` (5 ms) | `sym_defer_g` (5 ms) | **`asym_eager_defer_pk` / `sym_eager_pk` (`Fn+C`)** + runtime **`5 / 3 / 8 ms`** window (`Fn+V`, RAM-only) |
 | IRQ Vector Parity vs Stock | Baseline | 100% (0 diffs) | **100% (0 diffs)** |
 | `tools/safety_audit.py` | — | PASS | **PASS** (`terra_nova` + `westberry/wireless`) |
-| Live Verification | Stock dump | Wired USB + 2.4G typing + 2.4G Vial `0xFF60` | **Wired USB + Vial v6 (`TNOVA81\x02`, 14 custom keycodes incl. `CS TRAIN`) + 10 layers + 5,159 B macros + live `host/terra_nova_ctl.py status` & `alert`** |
+| Live Verification | Stock dump | Wired USB + 2.4G typing + 2.4G Vial `0xFF60` | **Wired USB + Vial v6 (`840 B`, 16 custom keycodes incl. `SEA THM`, `DEB MS`, `CS TRAIN`) + auto-seeded `_FN` slots + live `status`/`trainer-stats`/`theme`/`flags` over `0xFF60`** |

@@ -3,9 +3,10 @@
  * Runtime-switchable per-key debounce engine for Dark Project ALU81A Terra Nova
  * (tuned for g3ms Moonstone linear switches, zero dynamic heap allocation).
  *
- * Mode 0 (default): asym_eager_defer_pk — 0 ms press actuation latency, 5 ms deferred
+ * Mode 0 (default): asym_eager_defer_pk — 0 ms press actuation latency, N ms deferred
  *                   release to reject Moonstone contact leaf chatter.
- * Mode 1:           sym_eager_pk        — 0 ms press + 0 ms release with 5 ms lockout.
+ * Mode 1:           sym_eager_pk        — 0 ms press + 0 ms release with N ms lockout.
+ * Timing (RAM-only): adjustable between 3 ms, 5 ms (default), and 8 ms.
  */
 
 #include "debounce.h"
@@ -23,6 +24,7 @@ static uint8_t      debounce_counters[MATRIX_ROWS * MATRIX_COLS];
 static fast_timer_t last_time         = 0;
 static bool         counters_need_upd = false;
 static uint8_t      debounce_mode     = TN_DEB_ASYM_EAGER_DEFER;
+static uint8_t      debounce_ms       = DEBOUNCE;
 
 uint8_t tn_get_debounce_mode(void) {
     return debounce_mode;
@@ -34,6 +36,20 @@ void tn_set_debounce_mode(uint8_t mode) {
         debounce_mode = next;
         memset(debounce_counters, 0, sizeof(debounce_counters));
         /* Force reconciliation on next scan so any mid-debounce raw != cooked key resolves cleanly */
+        counters_need_upd = true;
+        last_time         = timer_read_fast();
+    }
+}
+
+uint8_t tn_get_debounce_ms(void) {
+    return debounce_ms;
+}
+
+void tn_set_debounce_ms(uint8_t ms) {
+    uint8_t next = (ms == 3U || ms == 5U || ms == 8U) ? ms : 5U;
+    if (next != debounce_ms) {
+        debounce_ms = next;
+        memset(debounce_counters, 0, sizeof(debounce_counters));
         counters_need_upd = true;
         last_time         = timer_read_fast();
     }
@@ -60,11 +76,12 @@ bool debounce(matrix_row_t raw[], matrix_row_t cooked[], uint8_t num_rows, bool 
         return false;
     }
 
-    bool cooked_changed = false;
-    bool any_active     = false;
+    uint8_t deb_time       = debounce_ms;
+    bool    cooked_changed = false;
+    bool    any_active     = false;
 
     if (debounce_mode == TN_DEB_SYM_EAGER) {
-        /* Symmetric per-key eager: 0 ms press & release, DEBOUNCE ms post-edge lockout */
+        /* Symmetric per-key eager: 0 ms press & release, deb_time ms post-edge lockout */
         for (uint8_t r = 0; r < num_rows && r < MATRIX_ROWS; r++) {
             matrix_row_t raw_row    = raw[r];
             matrix_row_t cooked_row = cooked[r];
@@ -77,7 +94,7 @@ bool debounce(matrix_row_t raw[], matrix_row_t cooked[], uint8_t num_rows, bool 
                 }
                 if ((delta & (ROW_SHIFTER << c)) && *cnt == 0) {
                     cooked_row ^= (ROW_SHIFTER << c);
-                    *cnt           = DEBOUNCE;
+                    *cnt           = deb_time;
                     cooked_changed = true;
                 }
                 if (*cnt > 0) {
@@ -113,7 +130,7 @@ bool debounce(matrix_row_t raw[], matrix_row_t cooked[], uint8_t num_rows, bool 
                 if (raw_dn && timer == 0) {
                     /* Eager press: 0 ms actuation */
                     cooked_row |= mask;
-                    timer          = DEBOUNCE;
+                    timer          = deb_time;
                     cooked_changed = true;
                 }
             } else {
@@ -130,10 +147,10 @@ bool debounce(matrix_row_t raw[], matrix_row_t cooked[], uint8_t num_rows, bool 
                         /* Wait for any post-press lockout to finish, then start defer-release countdown */
                         if (timer == 0) {
                             in_rel = true;
-                            timer  = DEBOUNCE;
+                            timer  = deb_time;
                         }
                     } else if (timer == 0) {
-                        /* Raw remained LOW continuously for DEBOUNCE ms -> commit release */
+                        /* Raw remained LOW continuously for deb_time ms -> commit release */
                         cooked_row &= ~mask;
                         in_rel         = false;
                         cooked_changed = true;

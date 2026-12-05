@@ -4,12 +4,13 @@
  * Strictly RAM-only (zero EEPROM writes).
  *
  * Priority order:
- *   0. Soft backlight off (Fn + Home) & automatic battery brightness scaling on non-Kanagawa VialRGB modes
+ *   0. Soft backlight off (Fn + Home) & automatic battery/eco dimming on non-Kanagawa VialRGB modes
  *   1. Transient RawHID alert overlay (host daemon notification)
  *   2. Fn + Esc live 1..0 battery percentage bar + clean charging breath
  *   3. _FN active-bind layer masking (unmapped keys off, active binds color-coded, hold-guard blink)
  *   4. Fallback _GAME WASD/SOCD/Win-lock cluster (when not running KANAGAWA_TACTICAL)
- *   5. Caps Lock / Caps Word + wireless reconnecting/pairing channel blink
+ *   5. Caps Lock / Caps Word + Layer Lock indicator
+ *   6. Wireless reconnecting/pairing blink + 0.8s radio switch pulse + 0.6s app-layer badge + <=15% low-bat pulse
  */
 
 #include QMK_KEYBOARD_H
@@ -27,12 +28,23 @@ static inline uint8_t tn_scale_u8(uint8_t v, uint8_t scale) {
     return (uint8_t)(((uint16_t)v * scale) >> 8);
 }
 
+static inline uint8_t tn_dev_to_led(uint8_t dev) {
+    static const uint8_t bt_led_slot[5] = {0, 1, 2, 5, 6};
+    if (dev == DEVS_2G4) return tn_bat_bar_leds[3]; /* Key '4' */
+    if (dev == DEVS_USB) return tn_bat_bar_leds[4]; /* Key '5' */
+    if (dev >= DEVS_BT1 && dev <= DEVS_BT5) {
+        return tn_bat_bar_leds[bt_led_slot[(dev - DEVS_BT1) % 5U]];
+    }
+    return tn_bat_bar_leds[4];
+}
+
 static void tn_render_fn_mask(uint8_t led_min, uint8_t led_max, uint8_t bright) {
-    uint8_t active_devs  = wireless_get_current_devs();
-    uint8_t socd_flags   = tn_get_socd_flags();
-    bool    hold_blink   = ((sync_timer_read32() / 120U) & 1U) == 0;
-    bool    boot_holding = tn_is_boot_holding();
-    bool    eeclr_hold   = tn_is_eeclr_holding();
+    uint8_t             active_devs  = wireless_get_current_devs();
+    const socd_state_t *socd         = tn_get_socd_state();
+    const mt_state_t   *mt           = tn_get_mt_state();
+    bool                hold_blink   = ((sync_timer_read32() / 120U) & 1U) == 0;
+    bool                boot_holding = tn_is_boot_holding();
+    bool                eeclr_hold   = tn_is_eeclr_holding();
 
     for (uint8_t r = 0; r < MATRIX_ROWS; r++) {
         for (uint8_t c = 0; c < MATRIX_COLS; c++) {
@@ -47,10 +59,9 @@ static void tn_render_fn_mask(uint8_t led_min, uint8_t led_max, uint8_t bright) 
                 continue;
             }
 
-            uint8_t cr = 40, cg = 220, cb = 140; /* Default active utility bind: soft teal */
+            uint8_t cr = 40, cg = 220, cb = 140;
 
             switch (kc) {
-                /* Danger / System: Red (fast white/red strobe while holding 1.5s/3s confirmation) */
                 case QK_BOOT:
                     if (boot_holding && hold_blink) { cr = 255; cg = 255; cb = 255; }
                     else                            { cr = 255; cg = 28;  cb = 28;  }
@@ -60,12 +71,10 @@ static void tn_render_fn_mask(uint8_t led_min, uint8_t led_max, uint8_t bright) 
                     else                            { cr = 255; cg = 28;  cb = 28;  }
                     break;
 
-                /* Battery bar trigger: Emerald */
                 case TN_BAT_BAR:
                     cr = 20; cg = 255; cb = 90;
                     break;
 
-                /* Wireless channels */
                 case TN_2G4:
                     if (active_devs == DEVS_2G4) { cr = 180; cg = 255; cb = 180; }
                     else                         { cr = 0;   cg = 220; cb = 70;  }
@@ -84,28 +93,43 @@ static void tn_render_fn_mask(uint8_t led_min, uint8_t led_max, uint8_t bright) 
                     else                    { cr = 20;  cg = 110; cb = 255; }
                 } break;
 
-                /* Gaming / SOCD / Debounce / Movement Trainer toggles: Amber/Violet */
+                /* 3-Mode SOCD color coding: OFF=dim amber, NEUTRAL(CS2-legal)=bright cyan, LAST_INPUT=bright amber */
                 case TN_SOCD_TOG:
-                    if (socd_flags & 0x01U) { cr = 255; cg = 190; cb = 30; }
-                    else                    { cr = 90;  cg = 60;  cb = 10; }
+                    if (socd->ad_mode == SOCD_MODE_NEUTRAL)         { cr = 0;   cg = 235; cb = 255; }
+                    else if (socd->ad_mode == SOCD_MODE_LAST_INPUT) { cr = 255; cg = 185; cb = 20;  }
+                    else                                            { cr = 80;  cg = 55;  cb = 12;  }
                     break;
                 case TN_SOCD_WS_TOG:
-                    if (socd_flags & 0x02U) { cr = 255; cg = 190; cb = 30; }
-                    else                    { cr = 90;  cg = 60;  cb = 10; }
+                    if (socd->ws_mode == SOCD_MODE_NEUTRAL)         { cr = 0;   cg = 235; cb = 255; }
+                    else if (socd->ws_mode == SOCD_MODE_LAST_INPUT) { cr = 255; cg = 185; cb = 20;  }
+                    else                                            { cr = 80;  cg = 55;  cb = 12;  }
                     break;
+
                 case TN_DEB_TOG:
                     if (tn_get_debounce_mode() == TN_DEB_SYM_EAGER) { cr = 255; cg = 160; cb = 20; }
                     else                                            { cr = 180; cg = 130; cb = 50; }
                     break;
+                case TN_DEB_MS: {
+                    uint8_t ms = tn_get_debounce_ms();
+                    if (ms == 3U)      { cr = 40;  cg = 255; cb = 160; } /* 3 ms ultra-fast */
+                    else if (ms == 8U) { cr = 255; cg = 100; cb = 30;  } /* 8 ms anti-chatter */
+                    else               { cr = 220; cg = 175; cb = 50;  } /* 5 ms Moonstone default */
+                } break;
+
                 case CS_TRAINER_TOG:
-                    if (tn_get_mt_state()->trainer_on) { cr = 165; cg = 70; cb = 255; }
-                    else                               { cr = 90;  cg = 30; cb = 140; }
+                    if (mt != NULL && mt->trainer_on) { cr = 165; cg = 70; cb = 255; }
+                    else                              { cr = 90;  cg = 30; cb = 140; }
                     break;
                 case GU_TOGG:
                     cr = 255; cg = 150; cb = 20;
                     break;
 
-                /* RGB / Kanagawa controls: Magenta (RM_TOGG dims when user toggled backlight off) */
+                case TN_THEME_NEXT: {
+                    tn_seascape_theme_t th = tn_get_seascape_theme();
+                    if (th == TN_THEME_NIGHT)     { cr = 160; cg = 195; cb = 255; } /* Moonlit silver-blue */
+                    else if (th == TN_THEME_DAWN) { cr = 255; cg = 130; cb = 180; } /* Sakura pink */
+                    else                          { cr = 255; cg = 165; cb = 40;  } /* Sunset gold */
+                } break;
                 case RM_TOGG:
                     if (tn_is_rgb_user_off()) { cr = 95;  cg = 30; cb = 110; }
                     else                      { cr = 220; cg = 70; cb = 255; }
@@ -120,7 +144,27 @@ static void tn_render_fn_mask(uint8_t led_min, uint8_t led_max, uint8_t bright) 
                     cr = 220; cg = 70; cb = 255;
                     break;
 
-                /* Media & Brightness: Cyan */
+                case QK_LLCK:
+#ifdef LAYER_LOCK_ENABLE
+                    if (is_layer_locked(_FN)) { cr = 255; cg = 255; cb = 255; }
+                    else
+#endif
+                    { cr = 130; cg = 215; cb = 255; }
+                    break;
+
+                case DM_REC1:
+                case DM_REC2:
+                    if (tn_is_macro_recording() && hold_blink) { cr = 255; cg = 255; cb = 255; }
+                    else                                       { cr = 255; cg = 45;  cb = 70;  }
+                    break;
+                case DM_PLY1:
+                case DM_PLY2:
+                    cr = 50; cg = 255; cb = 140;
+                    break;
+                case DM_RSTP:
+                    cr = 255; cg = 175; cb = 35;
+                    break;
+
                 case KC_BRID:
                 case KC_BRIU:
                 case KC_MPRV:
@@ -132,7 +176,6 @@ static void tn_render_fn_mask(uint8_t led_min, uint8_t led_max, uint8_t bright) 
                     cr = 40; cg = 220; cb = 255;
                     break;
 
-                /* Persistent OS toggle: Warm white (Win) / Sky blue (Mac) */
                 case TN_OS_TOG:
                     if (get_highest_layer(default_layer_state) == _MAC) {
                         cr = 120; cg = 180; cb = 255;
@@ -153,31 +196,32 @@ static void tn_render_fn_mask(uint8_t led_min, uint8_t led_max, uint8_t bright) 
 void rgb_shaders_render(uint8_t led_min, uint8_t led_max) {
     bool    usb_powered = terra_nova_is_usb_powered();
     uint8_t bright      = tn_get_effective_brightness();
-    uint8_t floor_b     = usb_powered ? 64U : 44U;
+    uint8_t floor_b     = usb_powered ? 64U : 40U;
     if (bright < floor_b) {
-        bright = floor_b; /* Keep indicators legible even at dim user brightness */
+        bright = floor_b;
     }
 
-    /* 0. Handle soft backlight off (Fn + Home) OR automatic battery dimming on built-in VialRGB effects */
+    /* 0. Handle soft backlight off (Fn + Home) OR automatic battery/eco dimming on built-in VialRGB effects */
     if (tn_is_rgb_user_off()) {
         for (uint8_t i = led_min; i < led_max; i++) {
             rgb_matrix_set_color(i, 0, 0, 0);
         }
     } else if (!usb_powered && rgb_matrix_get_mode() != RGB_MATRIX_CUSTOM_KANAGAWA_TACTICAL) {
+        uint8_t bscale = tn_is_eco_battery() ? TN_BATTERY_ECO_SCALE : TN_BATTERY_BRIGHTNESS_SCALE;
         for (uint8_t i = led_min; i < led_max && i < WS2812_LED_COUNT; i++) {
-            ws2812_leds[i].r = tn_scale_u8(ws2812_leds[i].r, TN_BATTERY_BRIGHTNESS_SCALE);
-            ws2812_leds[i].g = tn_scale_u8(ws2812_leds[i].g, TN_BATTERY_BRIGHTNESS_SCALE);
-            ws2812_leds[i].b = tn_scale_u8(ws2812_leds[i].b, TN_BATTERY_BRIGHTNESS_SCALE);
+            ws2812_leds[i].r = tn_scale_u8(ws2812_leds[i].r, bscale);
+            ws2812_leds[i].g = tn_scale_u8(ws2812_leds[i].g, bscale);
+            ws2812_leds[i].b = tn_scale_u8(ws2812_leds[i].b, bscale);
         }
     }
 
-    /* 1. Transient RawHID host alert overlay (pulsed across function row F1..F12 + Esc + Del) */
+    /* 1. Transient RawHID host alert overlay */
     rawhid_alert_t alert = rawhid_get_alert_state();
     if (alert.active) {
         uint8_t pulse = sin8((uint8_t)(sync_timer_read32() >> 2));
         uint8_t scale = (uint8_t)(96U + (pulse >> 1));
         if (!usb_powered) {
-            scale = tn_scale_u8(scale, TN_BATTERY_BRIGHTNESS_SCALE);
+            scale = tn_scale_u8(scale, tn_is_eco_battery() ? TN_BATTERY_ECO_SCALE : TN_BATTERY_BRIGHTNESS_SCALE);
         }
         uint8_t ar = tn_scale_u8(alert.r, scale);
         uint8_t ag = tn_scale_u8(alert.g, scale);
@@ -230,9 +274,12 @@ void rgb_shaders_render(uint8_t led_min, uint8_t led_max) {
             if (vis_last_ws == 1) {
                 RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_W, 0, tn_scale_u8(235, bright), tn_scale_u8(255, bright));
                 RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_S, tn_scale_u8(10, bright), tn_scale_u8(35, bright), tn_scale_u8(70, bright));
-            } else {
+            } else if (vis_last_ws == 2) {
                 RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_S, 0, tn_scale_u8(235, bright), tn_scale_u8(255, bright));
                 RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_W, tn_scale_u8(10, bright), tn_scale_u8(35, bright), tn_scale_u8(70, bright));
+            } else {
+                RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_W, tn_scale_u8(10, bright), tn_scale_u8(35, bright), tn_scale_u8(70, bright));
+                RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_S, tn_scale_u8(10, bright), tn_scale_u8(35, bright), tn_scale_u8(70, bright));
             }
         } else {
             RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_W, w_r, w_g, w_b);
@@ -243,34 +290,65 @@ void rgb_shaders_render(uint8_t led_min, uint8_t led_max) {
             if (vis_last_strafe == 1) {
                 RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_A, 0, tn_scale_u8(235, bright), tn_scale_u8(255, bright));
                 RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_D, tn_scale_u8(10, bright), tn_scale_u8(35, bright), tn_scale_u8(70, bright));
-            } else {
+            } else if (vis_last_strafe == 2) {
                 RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_D, 0, tn_scale_u8(235, bright), tn_scale_u8(255, bright));
                 RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_A, tn_scale_u8(10, bright), tn_scale_u8(35, bright), tn_scale_u8(70, bright));
+            } else {
+                RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_A, tn_scale_u8(10, bright), tn_scale_u8(35, bright), tn_scale_u8(70, bright));
+                RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_D, tn_scale_u8(10, bright), tn_scale_u8(35, bright), tn_scale_u8(70, bright));
             }
         } else {
             RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_A, w_r, w_g, w_b);
             RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_D, w_r, w_g, w_b);
         }
 
-        /* Dim red Win key to indicate GUI lock */
         RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_LGUI, tn_scale_u8(90, bright), 0, 0);
     }
 
-    /* 5. Caps Lock & Caps Word indicators */
+    /* 5. Caps Lock, Caps Word & Layer Lock indicators */
     if (is_caps_word_on()) {
         RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_CAPS, 0, tn_scale_u8(230, bright), tn_scale_u8(255, bright));
     } else if (host_keyboard_led_state().caps_lock) {
         RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_CAPS, bright, bright, bright);
     }
+#ifdef LAYER_LOCK_ENABLE
+    if (layer_state != 0 && is_layer_locked(get_highest_layer(layer_state))) {
+        uint8_t l_led = g_led_config.matrix_co[3][9]; /* 'L' key subtle cyan lock pip */
+        RGB_MATRIX_INDICATOR_SET_COLOR(l_led, tn_scale_u8(110, bright), tn_scale_u8(220, bright), bright);
+    }
+#endif
+    if (tn_is_macro_recording() && ((sync_timer_read32() / 250U) & 1U) == 0U) {
+        uint8_t rec_led = g_led_config.matrix_co[0][4]; /* F4 pulses crimson while recording live RAM macro */
+        RGB_MATRIX_INDICATOR_SET_COLOR(rec_led, tn_scale_u8(255, bright), tn_scale_u8(30, bright), tn_scale_u8(45, bright));
+    }
 
-    /* 6. Wireless reconnecting / pairing channel blink on keys 1,2,3 (BT1-3), 4 (2.4G), 6,7 (BT4-5) */
-    uint8_t devs  = wireless_get_current_devs();
-    uint8_t state = *md_getp_state();
+    /* 6. Per-app profile layer activation badge (0.6s color-coded flash on F1..F6 for _USER0.._USER5) */
+    uint8_t app_l = 0;
+    if (tn_get_app_layer_pulse(&app_l) && app_l >= _USER0 && app_l <= _USER5) {
+        static const uint8_t badge_rgb[6][3] = {
+            {0, 220, 255},   /* _USER0: Cyan */
+            {120, 255, 100}, /* _USER1: Emerald */
+            {255, 190, 40},  /* _USER2: Gold */
+            {220, 90, 255},  /* _USER3: Violet */
+            {255, 100, 140}, /* _USER4: Rose */
+            {255, 255, 255}, /* _USER5: White */
+        };
+        uint8_t slot = (uint8_t)(app_l - _USER0);
+        uint8_t led  = g_led_config.matrix_co[0][1U + slot]; /* F1..F6 */
+        RGB_MATRIX_INDICATOR_SET_COLOR(led,
+                                       tn_scale_u8(badge_rgb[slot][0], bright),
+                                       tn_scale_u8(badge_rgb[slot][1], bright),
+                                       tn_scale_u8(badge_rgb[slot][2], bright));
+    }
+
+    /* 7. Wireless reconnecting/pairing blink, OR 0.8s radio switch confirmation pulse, OR <=15% low-bat pulse */
+    uint8_t devs      = wireless_get_current_devs();
+    uint8_t state     = *md_getp_state();
+    uint8_t pulse_dev = DEVS_USB;
     if (devs != DEVS_USB && state != MD_STATE_CONNECTED) {
-        static const uint8_t bt_led_slot[5] = {0, 1, 2, 5, 6};
-        uint16_t             period         = (state == MD_STATE_PAIRING) ? 200 : 500;
-        bool                 on             = ((sync_timer_read32() / period) & 1U) == 0;
-        uint8_t              led            = (devs == DEVS_2G4) ? tn_bat_bar_leds[3] : tn_bat_bar_leds[bt_led_slot[(devs - DEVS_BT1) % 5U]];
+        uint16_t period = (state == MD_STATE_PAIRING) ? 200 : 500;
+        bool     on     = ((sync_timer_read32() / period) & 1U) == 0;
+        uint8_t  led    = tn_dev_to_led(devs);
         if (on) {
             if (devs == DEVS_2G4) {
                 RGB_MATRIX_INDICATOR_SET_COLOR(led, 0, bright, 0);
@@ -280,8 +358,16 @@ void rgb_shaders_render(uint8_t led_min, uint8_t led_max) {
         } else {
             RGB_MATRIX_INDICATOR_SET_COLOR(led, 0, 0, 0);
         }
+    } else if (tn_get_radio_pulse(&pulse_dev)) {
+        uint8_t led = tn_dev_to_led(pulse_dev);
+        if (pulse_dev == DEVS_USB) {
+            RGB_MATRIX_INDICATOR_SET_COLOR(led, bright, bright, bright);
+        } else if (pulse_dev == DEVS_2G4) {
+            RGB_MATRIX_INDICATOR_SET_COLOR(led, 0, bright, tn_scale_u8(90, bright));
+        } else {
+            RGB_MATRIX_INDICATOR_SET_COLOR(led, tn_scale_u8(60, bright), tn_scale_u8(170, bright), bright);
+        }
     } else if (!usb_powered && !terra_nova_is_charging()) {
-        /* 7. Non-intrusive low-battery pulse on key '1' (LED 65) when unplugged and battery <= 15% */
         uint8_t pct = terra_nova_get_battery_pct();
         if (pct > 0U && pct <= 15U && ((sync_timer_read32() / 1000U) & 1U) == 0U) {
             RGB_MATRIX_INDICATOR_SET_COLOR(tn_bat_bar_leds[0], tn_scale_u8(255, bright), 0, 0);

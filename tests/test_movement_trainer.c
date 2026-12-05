@@ -272,6 +272,51 @@ static void test_bhop_streak_and_grade_expiry(void) {
     assert(!st.bhop_airborne && st.bhop_streak == 0);
 }
 
+static void test_session_telemetry_counters(void) {
+    mt_state_t st;
+    mt_init(&st);
+    mt_toggle(&st, true, true);
+
+    /* 1 PERF strafe (gap=10 ms), 1 WIDE strafe (gap=30 ms), 1 overlap (>4 ms) */
+    mt_on_a(&st, true, true, 100);
+    mt_on_a(&st, true, false, 150);
+    mt_on_d(&st, true, true, 160);  /* gap 10ms -> PERF */
+    mt_on_d(&st, true, false, 200);
+    mt_on_a(&st, true, true, 230);  /* gap 30ms -> WIDE */
+    mt_on_d(&st, true, true, 260);  /* overlap start */
+    mt_tick(&st, true, 266);        /* >4ms -> 1 overlap counted ONCE per overlap event! */
+    mt_tick(&st, true, 280);        /* still same overlap -> must NOT double-count! */
+    mt_on_a(&st, true, false, 290);
+    mt_on_d(&st, true, false, 300);
+
+    assert(st.stats.strafe_total == 3);
+    assert(st.stats.strafe_perf == 1);
+    assert(st.stats.strafe_overlaps == 1);
+    assert(st.stats.strafe_gap_sum_ms == 40);
+
+    /* 2 PERF bhops + 1 miss -> best_streak == 2 */
+    mt_on_space(&st, true, true, 1000);
+    mt_on_space(&st, true, true, 1734);
+    mt_on_space(&st, true, true, 2468);
+    mt_on_space(&st, true, true, 3100);
+    assert(st.stats.bhop_attempts == 3);
+    assert(st.stats.bhop_perf == 2);
+    assert(st.stats.bhop_best_streak == 2);
+
+    /* 1 crisp CJ + 1 Jumpbug hit */
+    mt_tick(&st, true, 5000);
+    mt_on_ctrl(&st, true, 5100);
+    mt_on_space(&st, true, true, 5112); /* 12 ms -> CJ PERF */
+    mt_on_ctrl(&st, false, 5880);
+    mt_on_space(&st, true, true, 5890); /* 10 ms -> JB HIT */
+    assert(st.stats.cj_attempts == 1 && st.stats.cj_perf == 1);
+    assert(st.stats.jb_attempts == 1 && st.stats.jb_hits == 1);
+
+    /* Reset session stats clears all counters cleanly */
+    mt_reset_stats(&st);
+    assert(st.stats.strafe_total == 0 && st.stats.bhop_best_streak == 0 && st.stats.jb_hits == 0);
+}
+
 int main(void) {
     test_toggle_and_reset();
     test_strafe_sync_and_overlap();
@@ -280,6 +325,7 @@ int main(void) {
     test_timer_wraparound_and_inactive_gating();
     test_home_end_tactical_chord();
     test_bhop_streak_and_grade_expiry();
+    test_session_telemetry_counters();
     printf("test_movement_trainer: ALL TESTS PASSED\n");
     return 0;
 }
