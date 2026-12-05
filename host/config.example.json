@@ -1,0 +1,10 @@
+{
+  "app_layers": {
+    "Code.exe": 4,
+    "Visual Studio Code": 4
+  },
+  "tactical_apps": [
+    "cs2.exe",
+    "csgo.exe"
+  ]
+}
