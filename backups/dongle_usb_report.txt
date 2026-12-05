@@ -1,0 +1,38 @@
+=== IOUSBHostDevice (non-Apple / all external) ===
+--- DEV ---
+  |   "idProduct" = 57248
+  |   "bcdDevice" = 256
+  |   "USB Product Name" = "WB Device in DFU Mode"
+  |   "USB Vendor Name" = "Westberry Tech."
+  |   "idVendor" = 13357
+  |   "kUSBProductString" = "WB Device in DFU Mode"
+--- DEV ---
+  |     "USB Vendor Name" = "Westberry Tech."
+  |     "bcdDevice" = 256
+  |     "idProduct" = 57248
+  |     "USB Product Name" = "WB Device in DFU Mode"
+  |     "bInterfaceProtocol" = 0
+  |     "idVendor" = 13357
+  |     "bInterfaceClass" = 255
+
+=== IOHIDDevice (Transport == USB or VendorID == 0x342D/13357) ===
+--- HID ---
+  |   "Product" = "Keyboard Backlight"
+  |   "MaxInputReportSize" = 1
+  |   "DeviceUsagePairs" = ({"DeviceUsagePage"=65280,"DeviceUsage"=15})
+  |   "MaxOutputReportSize" = 1
+  |   "VendorID" = 1452
+  |   "PrimaryUsage" = 15
+  |   "ProductID" = 0
+  |   "PrimaryUsagePage" = 65280
+  |   "ReportInterval" = 8000
+--- HID ---
+  |     "MaxOutputReportSize" = 1
+  |     "VendorID" = 1452
+  |     "Product" = "Keyboard Backlight"
+  |     "PrimaryUsage" = 15
+  |     "ProductID" = 0
+  |     "DeviceUsagePairs" = ({"DeviceUsagePage"=65280,"DeviceUsage"=15})
+  |     "ReportInterval" = 8000
+  |     "PrimaryUsagePage" = 65280
+  |     "MaxInputReportSize" = 1
