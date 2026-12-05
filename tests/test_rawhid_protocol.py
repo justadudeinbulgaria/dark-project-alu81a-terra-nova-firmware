@@ -132,3 +132,13 @@ def test_cs2_gsi_tracker_weapon_slots_and_c4_countdown():
         now=135.0,
     )
     assert state == (True, 3, 0)
+
+    # CS2 GSI Submachine Gun -> primary slot 1
+    state = tracker.update(
+        {
+            "player": {"weapons": {"weapon_1": {"type": "Submachine Gun", "state": "active"}}},
+            "round": {"phase": "live"},
+        },
+        now=140.0,
+    )
+    assert state == (True, 1, 0)

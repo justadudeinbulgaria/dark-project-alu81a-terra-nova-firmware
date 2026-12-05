@@ -217,13 +217,14 @@ void rgb_shaders_render(uint8_t led_min, uint8_t led_max) {
         RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_CAPS, bright, bright, bright);
     }
 
-    /* 6. Wireless reconnecting / pairing channel blink on keys 1-5 */
+    /* 6. Wireless reconnecting / pairing channel blink on keys 1,2,3 (BT1-3), 4 (2.4G), 6,7 (BT4-5) */
     uint8_t devs  = wireless_get_current_devs();
     uint8_t state = *md_getp_state();
     if (devs != DEVS_USB && state != MD_STATE_CONNECTED) {
-        uint16_t period = (state == MD_STATE_PAIRING) ? 200 : 500;
-        bool     on     = ((sync_timer_read32() / period) & 1U) == 0;
-        uint8_t  led    = (devs == DEVS_2G4) ? tn_bat_bar_leds[3] : tn_bat_bar_leds[(devs - DEVS_BT1) % 5U];
+        static const uint8_t bt_led_slot[5] = {0, 1, 2, 5, 6};
+        uint16_t             period         = (state == MD_STATE_PAIRING) ? 200 : 500;
+        bool                 on             = ((sync_timer_read32() / period) & 1U) == 0;
+        uint8_t              led            = (devs == DEVS_2G4) ? tn_bat_bar_leds[3] : tn_bat_bar_leds[bt_led_slot[(devs - DEVS_BT1) % 5U]];
         if (on) {
             if (devs == DEVS_2G4) {
                 RGB_MATRIX_INDICATOR_SET_COLOR(led, 0, bright, 0);

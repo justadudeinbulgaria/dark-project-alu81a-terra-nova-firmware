@@ -5,6 +5,7 @@
   },
   "tactical_apps": [
     "cs2.exe",
-    "csgo.exe"
+    "csgo.exe",
+    "cs2"
   ]
 }

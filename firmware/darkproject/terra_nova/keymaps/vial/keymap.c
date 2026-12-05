@@ -33,6 +33,16 @@ static bool             g_stage1_rgb_was_enabled  = true;
 static uint32_t         g_os_switch_poll_timer    = 0;
 static deferred_token   g_pair_token              = INVALID_DEFERRED_TOKEN;
 static uint8_t          g_pair_target             = DEVS_USB;
+static deferred_token   g_eeclr_token             = INVALID_DEFERRED_TOKEN;
+
+static uint32_t eeclr_hold_cb(uint32_t trigger_time, void *cb_arg) {
+    (void)trigger_time;
+    (void)cb_arg;
+    g_eeclr_token = INVALID_DEFERRED_TOKEN;
+    eeconfig_disable();
+    soft_reset_keyboard();
+    return 0;
+}
 
 static void socd_emit_cb(uint16_t keycode, bool pressed) {
     if (pressed) {
@@ -404,6 +414,18 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
                 rgb_matrix_mode_noeeprom(RGB_MATRIX_CUSTOM_KANAGAWA_TACTICAL);
             }
             return false;
+        case EE_CLR:
+            /* Guard EEPROM wipe behind a 3-second hold so accidental Fn+Del never erases Vial */
+            if (record->event.pressed) {
+                if (g_eeclr_token != INVALID_DEFERRED_TOKEN) {
+                    cancel_deferred_exec(g_eeclr_token);
+                }
+                g_eeclr_token = defer_exec(3000, eeclr_hold_cb, NULL);
+            } else if (g_eeclr_token != INVALID_DEFERRED_TOKEN) {
+                cancel_deferred_exec(g_eeclr_token);
+                g_eeclr_token = INVALID_DEFERRED_TOKEN;
+            }
+            return false;
         default:
             break;
     }
@@ -413,26 +435,10 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
         return false;
     }
 
-    /* Hardware SOCD cleaner (syncs visual A/D overlap indicator with true SOCD state) */
-    if (!socd_process_key(&g_socd, keycode, record->event.pressed, socd_emit_cb)) {
-        tn_sync_visual_strafe();
-        return false;
-    }
-
-    /* If SOCD is disabled while in Gaming Mode, still track A/D for tactical visual */
-    if (keycode == KC_A) {
-        vis_key_a_held = record->event.pressed;
-        if (record->event.pressed) vis_last_strafe = 1;
-        else if (vis_key_d_held)   vis_last_strafe = 2;
-        else                       vis_last_strafe = 0;
-    } else if (keycode == KC_D) {
-        vis_key_d_held = record->event.pressed;
-        if (record->event.pressed) vis_last_strafe = 2;
-        else if (vis_key_a_held)   vis_last_strafe = 1;
-        else                       vis_last_strafe = 0;
-    }
-
-    return true;
+    /* Hardware SOCD cleaner (always tracks physical A/D/W/S so pre-held keys never stick on enable) */
+    bool passthrough = socd_process_key(&g_socd, keycode, record->event.pressed, socd_emit_cb);
+    tn_sync_visual_strafe();
+    return passthrough;
 }
 
 #ifdef RGB_MATRIX_ENABLE

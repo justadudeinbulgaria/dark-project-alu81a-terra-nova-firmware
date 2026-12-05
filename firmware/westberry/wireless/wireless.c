@@ -88,6 +88,7 @@ void wireless_send_nkro(report_nkro_t *report) {
 
 #ifdef NKRO_ENABLE
     if (*md_getp_state() != MD_STATE_CONNECTED) {
+        memset(last_nkro_overflow, 0, sizeof(last_nkro_overflow));
         wireless_devs_change(wls_devs, wls_devs, false);
         return;
     }

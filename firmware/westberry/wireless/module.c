@@ -161,14 +161,26 @@ static void md_receive_msg_task(void) {
 
                 // raw data
                 if ((md_rev_payload[0] == MD_REV_CMD_RAW) && (md_rev_payload[1] == MD_REV_CMD_RAW_OUT)) {
+                    if (data == 0 || data > MD_RAW_SIZE) {
+                        data_count  = 0;
+                        data_remain = 0;
+                        continue;
+                    }
                     md_rev_payload[data_count++] = data;
-                    data_remain                  = data + 1;
+                    data_remain                  = (uint8_t)(data + 1);
                     continue;
                 }
             }
             default: {
+                if (data_count >= MD_SEND_PKT_PAYLOAD_MAX) {
+                    data_count  = 0;
+                    data_remain = 0;
+                    continue;
+                }
                 md_rev_payload[data_count++] = data;
-                data_remain--;
+                if (data_remain > 0) {
+                    data_remain--;
+                }
 
                 if (data_remain) {
                     continue;

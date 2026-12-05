@@ -53,7 +53,7 @@
 | Parameter | Verified Value | Proof (Flash Address) |
 |---|---|---|
 | Driver | `ws2812` **SPI** (`WS2812_SPI_DRIVER = SPIDM2` @ `0x40009000`) | `0x08009BE0`–`0x08009CC4`, `0x0801029C` (`SPIConfig`), IRQ 27 (`0x0800EDAD`) |
-| Data Pin (`WS2812_DI_PIN`) | `B15` (`SPIM2_MOSI`, AF5 mode `0x282`), SPI CR/divisor word `0x20` (`WS2812_SPI_DIVISOR = 16` / `8` verified in `SPIDM2`) | `0x08009BE4`–`0x08009BFC`, `0x0801029C` |
+| Data Pin (`WS2812_DI_PIN`) | `B15` (`SPIM2_MOSI`, AF5 mode `0x282`), SPI CR/divisor word `0x20` (`WS2812_SPI_DIVISOR = 32` -> `96 MHz / 32 = 3.0 MHz` verified in `SPIDM2`) | `0x08009BE4`–`0x08009BFC`, `0x0801029C` |
 | LED Power Gate MOSFET | `B13` — Output Push-Pull, **ACTIVE HIGH = ON** (`writePinHigh(B13)` at boot/wake, `writePinLow(B13)` at presleep) | `0x08003D04`–`0x08003D18`, `0x0800318C` (wake), `0x080031B0` (presleep) |
 | LED Count | **81** (`0x51`), byte order GRB | `0x08009C38`, `0x08009CAA` |
 | Stock Brightness Cap | **100** (`0x64` out of 255 — `<40%`!) | `0x08008D8A` (`cmp r2, #0x64; movhs r2, #0x64`) |

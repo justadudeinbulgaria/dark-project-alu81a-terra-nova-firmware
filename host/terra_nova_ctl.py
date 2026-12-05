@@ -49,6 +49,7 @@ WEAPON_TYPE_TO_SLOT = {
     "rifle": 1,
     "sniperrifle": 1,
     "smg": 1,
+    "submachine gun": 1,
     "shotgun": 1,
     "machine gun": 1,
     "pistol": 2,
@@ -369,8 +370,25 @@ def get_foreground_app() -> Optional[str]:
         import ctypes
         from ctypes import wintypes
 
-        user32 = ctypes.windll.user32
-        kernel32 = ctypes.windll.kernel32
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        user32.GetForegroundWindow.argtypes = []
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.QueryFullProcessImageNameW.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
         hwnd = user32.GetForegroundWindow()
         if not hwnd:
             return None
@@ -450,6 +468,7 @@ def run_daemon(config_path: Optional[Path], gsi_port: Optional[int], poll_s: flo
 
     client = TerraNovaHID()
     tracker = CS2GsiTracker()
+    state_lock = threading.Lock()
     last_layer: Optional[int] = -1  # sentinel
     last_tactical: tuple[bool, int, int] = (False, 0, 0)
     gsi_focused = False
@@ -457,9 +476,16 @@ def run_daemon(config_path: Optional[Path], gsi_port: Optional[int], poll_s: flo
     def push_tactical(active: bool, slot: int, c4: int) -> None:
         nonlocal last_tactical
         nxt = (active, slot, c4)
-        if nxt != last_tactical:
+        with state_lock:
+            if nxt == last_tactical:
+                return
             if client.set_tactical(active, slot, c4):
                 last_tactical = nxt
+
+    def on_gsi_update(active: bool, slot: int, c4: int) -> None:
+        with state_lock:
+            focused = gsi_focused
+        push_tactical(active and focused, slot, c4)
 
     server: Optional[HTTPServer] = None
     if gsi_port:
@@ -467,7 +493,7 @@ def run_daemon(config_path: Optional[Path], gsi_port: Optional[int], poll_s: flo
             "127.0.0.1",
             gsi_port,
             tracker,
-            lambda a, s, c: push_tactical(a and gsi_focused, s, c),
+            on_gsi_update,
         )
         print(f"CS2 GSI listener active on http://127.0.0.1:{gsi_port}")
 
@@ -476,16 +502,19 @@ def run_daemon(config_path: Optional[Path], gsi_port: Optional[int], poll_s: flo
         while True:
             app = get_foreground_app()
             app_low = app.strip().lower() if app else ""
-            gsi_focused = app_low in tactical_apps
+            focused_now = app_low in tactical_apps
+            with state_lock:
+                gsi_focused = focused_now
+                was_tactical = last_tactical[0]
 
             desired_layer = match_app_layer(app, rules)
             if desired_layer != last_layer:
                 if client.set_app_layer(desired_layer):
                     last_layer = desired_layer
 
-            if gsi_focused:
+            if focused_now:
                 push_tactical(True, tracker.last_slot, tracker.current_c4_leds())
-            elif last_tactical[0]:
+            elif was_tactical:
                 push_tactical(False, 0, 0)
 
             time.sleep(poll_s)

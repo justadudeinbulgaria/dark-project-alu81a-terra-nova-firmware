@@ -33,7 +33,8 @@ void tn_set_debounce_mode(uint8_t mode) {
     if (next != debounce_mode) {
         debounce_mode = next;
         memset(debounce_counters, 0, sizeof(debounce_counters));
-        counters_need_upd = false;
+        /* Force reconciliation on next scan so any mid-debounce raw != cooked key resolves cleanly */
+        counters_need_upd = true;
         last_time         = timer_read_fast();
     }
 }

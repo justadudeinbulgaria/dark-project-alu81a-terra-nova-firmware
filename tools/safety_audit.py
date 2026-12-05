@@ -26,7 +26,8 @@ FORBIDDEN_TOKENS = (
 HOT_PATH_FUNC_RE = re.compile(
     r"\b(?:void|bool|uint\d+_t|int)\s+"
     r"((?:matrix_scan|housekeeping_task|rgb_matrix_indicators|raw_hid_receive|"
-    r"gaming_mode|wireless_[a-z0-9_]*task|rgb_shaders_render)[a-zA-Z0-9_]*)\s*\([^;{]*\)\s*\{"
+    r"gaming_mode|tn_apply_gaming_mode|wireless_[a-z0-9_]*task|rgb_shaders_render|"
+    r"KANAGAWA_TACTICAL)[a-zA-Z0-9_]*)\s*\([^;{]*\)\s*\{"
 )
 
 FORBIDDEN_HOT_CALLS = (
@@ -43,7 +44,7 @@ PIN_OUTPUT_CALL_RE = re.compile(
     r"\b(?:setPinOutput(?:PushPull|OpenDrain)?|writePinHigh|gpio_set_pin_output(?:_push_pull|_open_drain)?|gpio_write_pin_high)\s*\(\s*([A-D]\d{1,2})\s*\)"
 )
 PAL_OUTPUT_RE = re.compile(
-    r"\bpalSetLineMode\s*\(\s*([A-D]\d{1,2})\s*,\s*[^)]*PAL_MODE_OUTPUT_PUSHPULL"
+    r"\b(?:palSetLineMode|palSetPadMode)\s*\(\s*(?:GPIO[A-D]\s*,\s*)?([A-D]\d{1,2})\s*,\s*[^)]*PAL_MODE_OUTPUT_PUSHPULL"
 )
 
 
