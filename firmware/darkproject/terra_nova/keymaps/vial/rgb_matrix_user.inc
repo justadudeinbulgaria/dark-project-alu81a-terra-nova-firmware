@@ -296,16 +296,31 @@ static inline void get_cs_tactical_color(uint8_t row, uint8_t col, uint8_t scale
             }
         }
 
-        /* 2. F1..F12 Converging Bhop Runway (yields automatically if C4 bar is active) */
+        /* 2. F1..F12 Left-to-Right Bhop Progress Bar (yields automatically if C4 bar is active):
+         *    F1..F7   = Cyan-Blue (too early)
+         *    F8..F11  = Amber     (a little early / get ready)
+         *    Touchdown window (target - 28 .. target + 28 ms) = Full bar Emerald Green (NOW!)
+         *    Overshoot (target + 29 .. target + 120 ms)       = Full bar Crimson Red   (too late) */
         if (row == 0 && col >= 1 && col <= 12 && vis_c4_leds_lit == 0 && mt->bhop_airborne) {
             uint32_t elapsed = timer_elapsed32(mt->bhop_takeoff_ts);
             uint32_t target  = mt->ctrl_held ? BHOP_AIRTIME_CROUCH_MS : BHOP_AIRTIME_STAND_MS;
-            if (elapsed <= target + 60U) {
-                uint32_t clamped = (elapsed > target) ? target : elapsed;
-                uint8_t  step    = (uint8_t)((clamped * 5U) / target); /* 0..5 */
-                if (col == (1U + step) || col == (12U - step)) {
-                    if (step == 5U) { cr = 80; cg = 255; cb = 160; } /* Touchdown NOW */
-                    else            { cr = 0;  cg = 220; cb = 255; } /* Airborne convergence */
+            if (elapsed <= target + 120U) {
+                if (elapsed > target + 28U) {
+                    cr = 255; cg = 25; cb = 25; /* Too late: Crimson Red */
+                } else if (elapsed + 28U >= target) {
+                    cr = 0; cg = 255; cb = 110; /* Touchdown NOW: Emerald Green */
+                } else {
+                    uint8_t filled = (uint8_t)(((elapsed * 12U) / target) + 1U);
+                    if (filled > 11U) {
+                        filled = 11U;
+                    }
+                    if (col <= filled) {
+                        if (col <= 7U) {
+                            cr = 0; cg = 150; cb = 255; /* Too early: Cyan-Blue */
+                        } else {
+                            cr = 255; cg = 170; cb = 0; /* A little early: Amber */
+                        }
+                    }
                 }
             }
         }
