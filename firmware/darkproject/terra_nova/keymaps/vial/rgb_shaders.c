@@ -4,14 +4,16 @@
  * Strictly RAM-only (zero EEPROM writes).
  *
  * Priority order:
+ *   0. Soft backlight off (Fn + Home) & automatic battery brightness scaling on non-Kanagawa VialRGB modes
  *   1. Transient RawHID alert overlay (host daemon notification)
  *   2. Fn + Esc live 1..0 battery percentage bar + clean charging breath
- *   3. _FN active-bind layer masking (unmapped keys off, active binds color-coded)
+ *   3. _FN active-bind layer masking (unmapped keys off, active binds color-coded, hold-guard blink)
  *   4. Fallback _GAME WASD/SOCD/Win-lock cluster (when not running KANAGAWA_TACTICAL)
  *   5. Caps Lock / Caps Word + wireless reconnecting/pairing channel blink
  */
 
 #include QMK_KEYBOARD_H
+#include "ws2812.h"
 #include "lib/lib8tion/lib8tion.h"
 #include "dynamic_keymap.h"
 #include "terra_nova.h"
@@ -19,13 +21,18 @@
 #include "rawhid_vendor.h"
 #include "rgb_shaders.h"
 
+extern ws2812_led_t ws2812_leds[WS2812_LED_COUNT];
+
 static inline uint8_t tn_scale_u8(uint8_t v, uint8_t scale) {
     return (uint8_t)(((uint16_t)v * scale) >> 8);
 }
 
 static void tn_render_fn_mask(uint8_t led_min, uint8_t led_max, uint8_t bright) {
-    uint8_t active_devs = wireless_get_current_devs();
-    uint8_t socd_flags  = tn_get_socd_flags();
+    uint8_t active_devs  = wireless_get_current_devs();
+    uint8_t socd_flags   = tn_get_socd_flags();
+    bool    hold_blink   = ((sync_timer_read32() / 120U) & 1U) == 0;
+    bool    boot_holding = tn_is_boot_holding();
+    bool    eeclr_hold   = tn_is_eeclr_holding();
 
     for (uint8_t r = 0; r < MATRIX_ROWS; r++) {
         for (uint8_t c = 0; c < MATRIX_COLS; c++) {
@@ -43,10 +50,14 @@ static void tn_render_fn_mask(uint8_t led_min, uint8_t led_max, uint8_t bright) 
             uint8_t cr = 40, cg = 220, cb = 140; /* Default active utility bind: soft teal */
 
             switch (kc) {
-                /* Danger / System: Red */
+                /* Danger / System: Red (fast white/red strobe while holding 1.5s/3s confirmation) */
                 case QK_BOOT:
+                    if (boot_holding && hold_blink) { cr = 255; cg = 255; cb = 255; }
+                    else                            { cr = 255; cg = 28;  cb = 28;  }
+                    break;
                 case EE_CLR:
-                    cr = 255; cg = 28; cb = 28;
+                    if (eeclr_hold && hold_blink)   { cr = 255; cg = 255; cb = 255; }
+                    else                            { cr = 255; cg = 28;  cb = 28;  }
                     break;
 
                 /* Battery bar trigger: Emerald */
@@ -73,7 +84,7 @@ static void tn_render_fn_mask(uint8_t led_min, uint8_t led_max, uint8_t bright) 
                     else                    { cr = 20;  cg = 110; cb = 255; }
                 } break;
 
-                /* Gaming / SOCD / Debounce toggles: Amber (bright when active) */
+                /* Gaming / SOCD / Debounce / Movement Trainer toggles: Amber/Violet */
                 case TN_SOCD_TOG:
                     if (socd_flags & 0x01U) { cr = 255; cg = 190; cb = 30; }
                     else                    { cr = 90;  cg = 60;  cb = 10; }
@@ -86,12 +97,19 @@ static void tn_render_fn_mask(uint8_t led_min, uint8_t led_max, uint8_t bright) 
                     if (tn_get_debounce_mode() == TN_DEB_SYM_EAGER) { cr = 255; cg = 160; cb = 20; }
                     else                                            { cr = 180; cg = 130; cb = 50; }
                     break;
+                case CS_TRAINER_TOG:
+                    if (tn_get_mt_state()->trainer_on) { cr = 165; cg = 70; cb = 255; }
+                    else                               { cr = 90;  cg = 30; cb = 140; }
+                    break;
                 case GU_TOGG:
                     cr = 255; cg = 150; cb = 20;
                     break;
 
-                /* RGB / Kanagawa controls: Magenta */
+                /* RGB / Kanagawa controls: Magenta (RM_TOGG dims when user toggled backlight off) */
                 case RM_TOGG:
+                    if (tn_is_rgb_user_off()) { cr = 95;  cg = 30; cb = 110; }
+                    else                      { cr = 220; cg = 70; cb = 255; }
+                    break;
                 case RM_NEXT:
                 case RM_PREV:
                 case RM_VALU:
@@ -133,9 +151,24 @@ static void tn_render_fn_mask(uint8_t led_min, uint8_t led_max, uint8_t bright) 
 }
 
 void rgb_shaders_render(uint8_t led_min, uint8_t led_max) {
-    uint8_t bright = rgb_matrix_get_val();
-    if (bright < 64) {
-        bright = 64; /* Keep indicators legible even at dim user brightness */
+    bool    usb_powered = terra_nova_is_usb_powered();
+    uint8_t bright      = tn_get_effective_brightness();
+    uint8_t floor_b     = usb_powered ? 64U : 44U;
+    if (bright < floor_b) {
+        bright = floor_b; /* Keep indicators legible even at dim user brightness */
+    }
+
+    /* 0. Handle soft backlight off (Fn + Home) OR automatic battery dimming on built-in VialRGB effects */
+    if (tn_is_rgb_user_off()) {
+        for (uint8_t i = led_min; i < led_max; i++) {
+            rgb_matrix_set_color(i, 0, 0, 0);
+        }
+    } else if (!usb_powered && rgb_matrix_get_mode() != RGB_MATRIX_CUSTOM_KANAGAWA_TACTICAL) {
+        for (uint8_t i = led_min; i < led_max && i < WS2812_LED_COUNT; i++) {
+            ws2812_leds[i].r = tn_scale_u8(ws2812_leds[i].r, TN_BATTERY_BRIGHTNESS_SCALE);
+            ws2812_leds[i].g = tn_scale_u8(ws2812_leds[i].g, TN_BATTERY_BRIGHTNESS_SCALE);
+            ws2812_leds[i].b = tn_scale_u8(ws2812_leds[i].b, TN_BATTERY_BRIGHTNESS_SCALE);
+        }
     }
 
     /* 1. Transient RawHID host alert overlay (pulsed across function row F1..F12 + Esc + Del) */
@@ -143,9 +176,12 @@ void rgb_shaders_render(uint8_t led_min, uint8_t led_max) {
     if (alert.active) {
         uint8_t pulse = sin8((uint8_t)(sync_timer_read32() >> 2));
         uint8_t scale = (uint8_t)(96U + (pulse >> 1));
-        uint8_t ar    = tn_scale_u8(alert.r, scale);
-        uint8_t ag    = tn_scale_u8(alert.g, scale);
-        uint8_t ab    = tn_scale_u8(alert.b, scale);
+        if (!usb_powered) {
+            scale = tn_scale_u8(scale, TN_BATTERY_BRIGHTNESS_SCALE);
+        }
+        uint8_t ar = tn_scale_u8(alert.r, scale);
+        uint8_t ag = tn_scale_u8(alert.g, scale);
+        uint8_t ab = tn_scale_u8(alert.b, scale);
         for (uint8_t c = 0; c <= 13; c++) {
             uint8_t led = g_led_config.matrix_co[0][c];
             if (led != NO_LED && led >= led_min && led < led_max) {
@@ -170,8 +206,8 @@ void rgb_shaders_render(uint8_t led_min, uint8_t led_max) {
             rgb_matrix_set_color(i, 0, 0, 0);
         }
 
-        bool charging = terra_nova_is_charging();
-        uint8_t breath = charging ? (uint8_t)(64U + (sin8((uint8_t)(sync_timer_read32() >> 3)) * 3U / 4U)) : 255;
+        bool    charging = terra_nova_is_charging();
+        uint8_t breath   = charging ? (uint8_t)(64U + (sin8((uint8_t)(sync_timer_read32() >> 3)) * 3U / 4U)) : bright;
 
         for (uint8_t k = 0; k < lit; k++) {
             uint8_t led   = tn_bat_bar_leds[k];
@@ -188,7 +224,7 @@ void rgb_shaders_render(uint8_t led_min, uint8_t led_max) {
     }
 
     /* 4. Fallback per-layer Gaming cluster when user selected a non-Kanagawa VialRGB effect */
-    if (tn_is_gaming_mode() && rgb_matrix_get_mode() != RGB_MATRIX_CUSTOM_KANAGAWA_TACTICAL) {
+    if (!tn_is_rgb_user_off() && tn_is_gaming_mode() && rgb_matrix_get_mode() != RGB_MATRIX_CUSTOM_KANAGAWA_TACTICAL) {
         uint8_t w_r = tn_scale_u8(215, bright), w_g = tn_scale_u8(238, bright), w_b = tn_scale_u8(242, bright);
         RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_W, w_r, w_g, w_b);
         RGB_MATRIX_INDICATOR_SET_COLOR(TN_LED_S, w_r, w_g, w_b);

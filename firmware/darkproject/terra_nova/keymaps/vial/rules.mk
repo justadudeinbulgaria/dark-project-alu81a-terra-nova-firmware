@@ -16,5 +16,6 @@ DEBOUNCE_TYPE = custom
 SRC += \
     custom_debounce.c \
     socd.c \
+    movement_trainer.c \
     rgb_shaders.c \
     rawhid_vendor.c

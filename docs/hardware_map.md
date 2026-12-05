@@ -121,18 +121,19 @@ Every pin below is **explicitly proven** as an Output or Alternate-Function Outp
 
 ---
 
-## 8. Final Flash 2 (`darkproject/terra_nova:vial`) Build Metrics & Live Verification
+## 8. Final Flash 3 (`darkproject/terra_nova:vial`) Build Metrics & Live Verification
 
-| Metric | Stock V0020 | Flash 1 (`bringup`) | Flash 2 (`vial` Full Custom) |
+| Metric | Stock V0020 | Flash 1 (`bringup`) | Flash 3 (`vial` Full Custom + Movement Trainer) |
 |---|---|---|---|
-| Binary Size (Flash) | 69,184 B | 38,532 B | **57,424 B** (`43.8%` of 128 KB target / `21.9%` of 256 KB die) |
-| SRAM Static (`.data`+`.bss`+stacks) | ~13 KB | 12,856 B (`15,816 B` free) | **22,680 B** (`5,992 B` free below `0x20007000`) |
+| Binary Size (Flash) | 69,184 B | 38,532 B | **59,872 B** (`45.7%` of 128 KB target / `22.8%` of 256 KB die) |
+| SRAM Static (`.data`+`.bss`+stacks) | ~13 KB | 12,856 B (`15,816 B` free) | **23,820 B** (`4,852 B` free below `0x20007000`, incl. `12×30` wavefield) |
 | External SPI NOR EEPROM Logical / Backing | 2,048 B / 4,096 B | 2,048 B / 4,096 B | **8,192 B / 65,536 B** (1× 64 KB block, 8× wear leveling) |
 | Dynamic Layers | 4 | 4 | **10** (`_WIN`, `_MAC`, `_GAME`, `_FN`, `_USER0.._USER5`) |
 | Vial Macro Slots / Buffer Size | 16 / ~783 B | 16 / ~1,100 B | **32 / 5,159 B** (verified live via VIA `0x0C`/`0x0D`) |
 | Tap Dance / Combos / Key Overrides | Limited | Default | **32 / 32 / 32** (`Shift+Backspace=Delete` seeded in slot 0) |
-| RGB Peak Brightness Cap | 100 / 255 | 200 / 255 | **200 / 255** + `KANAGAWA_TACTICAL` 60 FPS 2D wave + CS2 Tactical |
+| RGB Peak Brightness Cap | 100 / 255 | 200 / 255 | **200 / 255** USB (~60% auto-scaled on battery) + `12×30` dark-blue Kanagawa + CS2 Movement Trainer |
+| Safety Guards | — | — | `Fn+Home` RAM soft-off (keeps `_FN`/status alive); `Fn+Backspace` (`QK_BOOT`) 1.5s hold; `Fn+Del` (`EE_CLR`) 3.0s hold |
 | Debounce Engine | `sym_defer_g` (5 ms) | `sym_defer_g` (5 ms) | **`asym_eager_defer_pk` (5 ms)** default (g3ms Moonstone) + RAM toggle to `sym_eager_pk` |
 | IRQ Vector Parity vs Stock | Baseline | 100% (0 diffs) | **100% (0 diffs)** |
 | `tools/safety_audit.py` | — | PASS | **PASS** (`terra_nova` + `westberry/wireless`) |
-| Live Verification | Stock dump | Wired USB + 2.4G typing + 2.4G Vial `0xFF60` | **Wired USB + Vial v6 (`TNOVA81\x02`) + 10 layers + 5,159 B macros + live `host/terra_nova_ctl.py status` & `alert` over `0xFF60`** |
+| Live Verification | Stock dump | Wired USB + 2.4G typing + 2.4G Vial `0xFF60` | **Wired USB + Vial v6 (`TNOVA81\x02`, 14 custom keycodes incl. `CS TRAIN`) + 10 layers + 5,159 B macros + live `host/terra_nova_ctl.py status` & `alert`** |

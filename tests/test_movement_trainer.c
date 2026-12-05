@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Host unit tests for the unified CS2 Movement Trainer (Bhop + Strafe + CJ/Jumpbug).
+ * Compile & run: clang -Wall -Wextra -Werror -std=c11 -I firmware/darkproject/terra_nova/keymaps/vial \
+ *                tests/test_movement_trainer.c firmware/darkproject/terra_nova/keymaps/vial/movement_trainer.c -o /tmp/test_mt && /tmp/test_mt
+ */
+
+#include <assert.h>
+#include <stdio.h>
+#include "movement_trainer.h"
+
+static void test_toggle_and_reset(void) {
+    mt_state_t st;
+    mt_init(&st);
+    assert(!st.trainer_on);
+
+    /* Home in Normal Mode passes through and does not arm trainer */
+    assert(mt_toggle(&st, false, true) == true);
+    assert(!st.trainer_on);
+
+    /* Home in Game Mode arms trainer on press and swallows press+release */
+    assert(mt_toggle(&st, true, true) == false);
+    assert(st.trainer_on);
+    assert(mt_toggle(&st, true, false) == false);
+    assert(st.trainer_on);
+
+    /* Inject state, then toggle OFF clears airborne and grades */
+    mt_on_space(&st, true, true, 1000);
+    assert(st.bhop_airborne);
+    assert(mt_toggle(&st, true, true) == false);
+    assert(!st.trainer_on);
+    assert(!st.bhop_airborne);
+    assert(st.bhop_grade == MT_GRADE_IDLE);
+    assert(st.strafe_grade == MT_GRADE_IDLE);
+    assert(st.cj_grade == MT_GRADE_IDLE);
+}
+
+static void test_strafe_sync_and_overlap(void) {
+    mt_state_t st;
+    mt_init(&st);
+    mt_toggle(&st, true, true);
+
+    /* Initial press of A with no prior D release must NOT produce a bogus grade */
+    mt_on_a(&st, true, true, 10);
+    assert(st.strafe_grade == MT_GRADE_IDLE);
+
+    /* Release A at t=100, press D at t=110 -> 10 ms gap => PERF (1) */
+    mt_on_a(&st, true, false, 100);
+    mt_on_d(&st, true, true, 110);
+    assert(st.strafe_grade == MT_GRADE_PERF);
+    assert(st.strafe_fb_ts == 110);
+
+    /* Release D at t=200, press A at t=235 -> 35 ms gap => EARLY/GAP (2) */
+    mt_on_d(&st, true, false, 200);
+    mt_on_a(&st, true, true, 235);
+    assert(st.strafe_grade == MT_GRADE_EARLY_GAP);
+    assert(st.strafe_fb_ts == 235);
+
+    /* Release A at t=300, press D at t=400 -> 100 ms (>55ms) => no new grade update */
+    mt_on_a(&st, true, false, 300);
+    mt_on_d(&st, true, true, 400);
+    assert(st.strafe_fb_ts == 235);
+
+    /* Overlap D -> A starting at t=500: <=4ms no overlap penalty yet, >4ms => LATE/OVERLAP (3) */
+    mt_on_a(&st, true, true, 500);
+    mt_tick(&st, true, 504);
+    assert(st.strafe_grade != MT_GRADE_LATE_OVERLAP);
+    mt_tick(&st, true, 505);
+    assert(st.strafe_grade == MT_GRADE_LATE_OVERLAP);
+    assert(st.strafe_fb_ts == 505);
+
+    /* Releasing both stops overlap updates */
+    mt_on_d(&st, true, false, 520);
+    mt_on_a(&st, true, false, 525);
+    mt_tick(&st, true, 600);
+    assert(st.strafe_fb_ts == 505);
+}
+
+static void test_crouch_jump_and_jumpbug(void) {
+    mt_state_t st;
+    mt_init(&st);
+    mt_toggle(&st, true, true);
+
+    /* Crisp standing crouch-jump: Ctrl down at 1000, Space down at 1016 (16 ms in [4..28]) => PERF (1) */
+    mt_on_ctrl(&st, true, 1000);
+    mt_on_space(&st, true, true, 1016);
+    assert(st.cj_grade == MT_GRADE_PERF);
+    assert(st.cj_fb_ts == 1016);
+    mt_on_space(&st, true, false, 1050);
+
+    /* Mid-bhop landing with Ctrl still held (>400 ms after takeoff) => FAILED JUMPBUG (3) */
+    mt_on_space(&st, true, true, 1790);
+    assert(st.cj_grade == MT_GRADE_LATE_OVERLAP);
+    assert(st.cj_fb_ts == 1790);
+    mt_on_space(&st, true, false, 1810);
+
+    /* Successful Jumpbug: release Ctrl at 2570, press Space at 2580 (10 ms in [1..16]) => JUMPBUG (5) */
+    mt_on_ctrl(&st, false, 2570);
+    mt_on_space(&st, true, true, 2580);
+    assert(st.cj_grade == MT_GRADE_JUMPBUG);
+    assert(st.cj_fb_ts == 2580);
+    mt_on_space(&st, true, false, 2600);
+
+    /* Too-early Ctrl release before Space: release Ctrl at 3300, press Space at 3330 (30 ms in (16..45]) => RED (3) */
+    mt_on_ctrl(&st, true, 3000);
+    mt_on_ctrl(&st, false, 3300);
+    mt_on_space(&st, true, true, 3330);
+    assert(st.cj_grade == MT_GRADE_LATE_OVERLAP);
+    assert(st.cj_fb_ts == 3330);
+    mt_on_space(&st, true, false, 3350);
+
+    /* Timeout airborne chain, then test early pre-crouch CJ (>28ms <=120ms) => WARN (4) */
+    mt_tick(&st, true, 5000);
+    assert(!st.bhop_airborne);
+    mt_on_ctrl(&st, true, 5100);
+    mt_on_space(&st, true, true, 5160); /* 60 ms => WARN */
+    assert(st.cj_grade == MT_GRADE_WARN);
+    assert(st.cj_fb_ts == 5160);
+}
+
+static void test_bhop_rhythm_and_timeout(void) {
+    mt_state_t st;
+    mt_init(&st);
+    mt_toggle(&st, true, true);
+
+    /* Standing takeoff at 1000 */
+    mt_on_space(&st, true, true, 1000);
+    assert(st.bhop_airborne);
+    assert(st.bhop_grade == MT_GRADE_IDLE);
+
+    /* Perfect standing landing at 1734 (+0 ms) => PERF (1) */
+    mt_on_space(&st, true, true, 1734);
+    assert(st.bhop_grade == MT_GRADE_PERF);
+    assert(st.bhop_fb_ts == 1734);
+
+    /* Early standing landing at +700 ms (-34 ms) => EARLY (2) */
+    mt_on_space(&st, true, true, 2434);
+    assert(st.bhop_grade == MT_GRADE_EARLY_GAP);
+
+    /* Late standing landing at +760 ms (+26 ms) => LATE (3) */
+    mt_on_space(&st, true, true, 3194);
+    assert(st.bhop_grade == MT_GRADE_LATE_OVERLAP);
+
+    /* Crouched landing target = 789 ms: release Ctrl 10ms before landing (<=30ms still counts as crouch airtime) */
+    mt_on_ctrl(&st, true, 3500);
+    mt_on_ctrl(&st, false, 3973);
+    mt_on_space(&st, true, true, 3983); /* dt = 789 ms => PERF (1) */
+    assert(st.bhop_grade == MT_GRADE_PERF);
+
+    /* Chain timeout > 1100 ms clears airborne */
+    mt_tick(&st, true, 5083);
+    assert(st.bhop_airborne);
+    mt_tick(&st, true, 5084);
+    assert(!st.bhop_airborne);
+}
+
+static void test_timer_wraparound_and_inactive_gating(void) {
+    mt_state_t st;
+    mt_init(&st);
+    mt_toggle(&st, true, true);
+
+    /* Wraparound across UINT32_MAX: takeoff at 0xFFFFFE00, landing 734 ms later at 0x000000DE */
+    uint32_t t0 = 0xFFFFFE00UL;
+    uint32_t t1 = (uint32_t)(t0 + 734UL);
+    mt_on_space(&st, true, true, t0);
+    mt_on_space(&st, true, true, t1);
+    assert(st.bhop_grade == MT_GRADE_PERF);
+
+    /* When trainer_live == false, physical keys are still tracked but no grades fire */
+    mt_init(&st);
+    mt_on_a(&st, false, true, 100);
+    mt_on_a(&st, false, false, 150);
+    mt_on_d(&st, false, true, 155);
+    assert(st.strafe_grade == MT_GRADE_IDLE);
+    assert(!st.key_a_held && st.key_d_held);
+}
+
+int main(void) {
+    test_toggle_and_reset();
+    test_strafe_sync_and_overlap();
+    test_crouch_jump_and_jumpbug();
+    test_bhop_rhythm_and_timeout();
+    test_timer_wraparound_and_inactive_gating();
+    printf("test_movement_trainer: ALL TESTS PASSED\n");
+    return 0;
+}

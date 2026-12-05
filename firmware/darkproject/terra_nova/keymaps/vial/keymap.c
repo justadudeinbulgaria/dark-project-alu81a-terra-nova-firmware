@@ -4,6 +4,7 @@
 #include "terra_nova.h"
 #include "tn_state.h"
 #include "socd.h"
+#include "movement_trainer.h"
 #include "rgb_shaders.h"
 #include "rawhid_vendor.h"
 #include "dynamic_keymap.h"
@@ -24,7 +25,9 @@ uint8_t vis_active_slot      = 0;
 /* Internal RAM-only runtime state */
 static socd_state_t     g_socd;
 static gui_lock_state_t g_gui_lock;
+static mt_state_t       g_mt;
 static bool             g_bat_bar_active          = false;
+static bool             g_rgb_user_off            = false;
 static bool             g_scrolllock_game_active  = false;
 static bool             g_rawhid_game_active      = false;
 static uint8_t          g_app_layer               = 0xFF; /* 0xFF = none */
@@ -33,7 +36,16 @@ static bool             g_stage1_rgb_was_enabled  = true;
 static uint32_t         g_os_switch_poll_timer    = 0;
 static deferred_token   g_pair_token              = INVALID_DEFERRED_TOKEN;
 static uint8_t          g_pair_target             = DEVS_USB;
+static deferred_token   g_boot_token              = INVALID_DEFERRED_TOKEN;
 static deferred_token   g_eeclr_token             = INVALID_DEFERRED_TOKEN;
+
+static uint32_t boot_hold_cb(uint32_t trigger_time, void *cb_arg) {
+    (void)trigger_time;
+    (void)cb_arg;
+    g_boot_token = INVALID_DEFERRED_TOKEN;
+    reset_keyboard();
+    return 0;
+}
 
 static uint32_t eeclr_hold_cb(uint32_t trigger_time, void *cb_arg) {
     (void)trigger_time;
@@ -76,6 +88,7 @@ static void tn_apply_gaming_mode(bool on) {
     } else {
         socd_set_enabled(&g_socd, false, false, socd_emit_cb);
         gui_lock_set(&g_gui_lock, false);
+        mt_clear_transient(&g_mt);
         layer_off(_GAME);
     }
     tn_sync_visual_strafe();
@@ -99,6 +112,30 @@ bool tn_is_bat_bar_active(void) {
     return g_bat_bar_active;
 }
 
+bool tn_is_rgb_user_off(void) {
+    return g_rgb_user_off;
+}
+
+bool tn_is_boot_holding(void) {
+    return g_boot_token != INVALID_DEFERRED_TOKEN;
+}
+
+bool tn_is_eeclr_holding(void) {
+    return g_eeclr_token != INVALID_DEFERRED_TOKEN;
+}
+
+uint8_t tn_get_effective_brightness(void) {
+    uint8_t v = rgb_matrix_get_val();
+    if (!terra_nova_is_usb_powered()) {
+        uint8_t scaled = (uint8_t)(((uint16_t)v * TN_BATTERY_BRIGHTNESS_SCALE) >> 8);
+        if (scaled < 24U && v > 0U) {
+            scaled = 24U;
+        }
+        return scaled;
+    }
+    return v;
+}
+
 uint8_t tn_get_socd_flags(void) {
     return (uint8_t)((g_socd.ad_enabled ? 0x01U : 0x00U) | (g_socd.ws_enabled ? 0x02U : 0x00U));
 }
@@ -110,6 +147,10 @@ void tn_set_socd_flags(bool ad_en, bool ws_en) {
 
 const socd_state_t *tn_get_socd_state(void) {
     return &g_socd;
+}
+
+const mt_state_t *tn_get_mt_state(void) {
+    return &g_mt;
 }
 
 void tn_set_app_layer(uint8_t layer) {
@@ -304,13 +345,16 @@ static void tn_seed_default_key_overrides_once(void) {
 void keyboard_post_init_user(void) {
     socd_init(&g_socd);
     gui_lock_init(&g_gui_lock);
+    mt_init(&g_mt);
 
     tn_seed_default_key_overrides_once();
 
     /* Honor physical C9 switch immediately on cold boot (RAM-only) */
     tn_apply_gaming_mode(terra_nova_read_os_switch_mac_detent());
 
-    /* Activate Kanagawa Tactical shader in RAM only (zero EEPROM wear) */
+    /* Ensure RGB engine is enabled and activate Kanagawa Tactical shader in RAM only (zero EEPROM wear) */
+    g_rgb_user_off = false;
+    rgb_matrix_enable_noeeprom();
     rgb_matrix_mode_noeeprom(RGB_MATRIX_CUSTOM_KANAGAWA_TACTICAL);
 }
 
@@ -320,6 +364,10 @@ void housekeeping_task_user(void) {
         g_os_switch_poll_timer = sync_timer_read32();
         tn_apply_gaming_mode(terra_nova_read_os_switch_mac_detent());
     }
+
+    /* Update CS2 Movement Trainer timers (bhop chain timeout + live A+D overlap check) */
+    bool trainer_live = (vis_hw_game_mode && vis_ghub_game_active && g_mt.trainer_on);
+    mt_tick(&g_mt, trainer_live, timer_read32());
 
     /* Two-Stage Sleep Stage 1: turn off RGB + LED power gate after 2 min wireless idle
      * while keeping 2.4GHz/BT radio awake (zero dropped first keypress). */
@@ -356,12 +404,12 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     /* Wake Stage 1 RGB immediately without dropping the triggering keypress */
     if (record->event.pressed) {
         tn_wake_stage1_rgb_if_asleep();
-        if (!vis_hw_game_mode) {
+        if (!vis_hw_game_mode && !g_rgb_user_off) {
             kanagawa_inject_ripple(record->event.key.row, record->event.key.col);
         }
     }
 
-    /* Custom keycodes */
+    /* Custom keycodes & safety-guarded system binds */
     switch (keycode) {
         case TN_USB:
             return handle_wireless_channel_key(DEVS_USB, record->event.pressed);
@@ -410,8 +458,42 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
             return false;
         case TN_KANAGAWA:
             if (record->event.pressed) {
+                g_rgb_user_off = false;
                 rgb_matrix_enable_noeeprom();
                 rgb_matrix_mode_noeeprom(RGB_MATRIX_CUSTOM_KANAGAWA_TACTICAL);
+            }
+            return false;
+        case RM_TOGG:
+            /* Soft RAM-only backlight toggle on keydown: blanks base RGB while keeping
+             * _FN mask, Fn+Esc battery bar, Caps, alerts, and wireless blink alive (zero EEPROM wear). */
+            if (record->event.pressed) {
+                if (!rgb_matrix_is_enabled()) {
+                    rgb_matrix_enable_noeeprom();
+                    g_rgb_user_off = false;
+                } else {
+                    g_rgb_user_off = !g_rgb_user_off;
+                }
+            }
+            return false;
+        case RM_VALU:
+        case RM_NEXT:
+        case RM_PREV:
+            /* Adjusting brightness or effect wakes soft-off backlight immediately */
+            if (record->event.pressed && g_rgb_user_off) {
+                g_rgb_user_off = false;
+                rgb_matrix_enable_noeeprom();
+            }
+            break;
+        case QK_BOOT:
+            /* Guard DFU jump behind a 1.5-second hold so brushing Backspace beside Home never drops into DFU */
+            if (record->event.pressed) {
+                if (g_boot_token != INVALID_DEFERRED_TOKEN) {
+                    cancel_deferred_exec(g_boot_token);
+                }
+                g_boot_token = defer_exec(1500, boot_hold_cb, NULL);
+            } else if (g_boot_token != INVALID_DEFERRED_TOKEN) {
+                cancel_deferred_exec(g_boot_token);
+                g_boot_token = INVALID_DEFERRED_TOKEN;
             }
             return false;
         case EE_CLR:
@@ -426,8 +508,37 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
                 g_eeclr_token = INVALID_DEFERRED_TOKEN;
             }
             return false;
+        case KC_HOME:
+            /* Master Movement Trainer toggle in Game Mode (swallowed); normal Home in Normal Mode */
+            return mt_toggle(&g_mt, vis_hw_game_mode, record->event.pressed);
+        case CS_TRAINER_TOG:
+            /* Rebindable Vial Movement Trainer toggle (active in Game Mode, always swallowed) */
+            (void)mt_toggle(&g_mt, vis_hw_game_mode, record->event.pressed);
+            return false;
         default:
             break;
+    }
+
+    /* Observe physical A / D / LCtrl / Space BEFORE SOCD cleaner so strafe sync sees raw inputs */
+    {
+        uint32_t now          = timer_read32();
+        bool     trainer_live = (vis_hw_game_mode && vis_ghub_game_active && g_mt.trainer_on);
+        switch (keycode) {
+            case KC_A:
+                mt_on_a(&g_mt, trainer_live, record->event.pressed, now);
+                break;
+            case KC_D:
+                mt_on_d(&g_mt, trainer_live, record->event.pressed, now);
+                break;
+            case KC_LCTL:
+                mt_on_ctrl(&g_mt, record->event.pressed, now);
+                break;
+            case KC_SPC:
+                mt_on_space(&g_mt, trainer_live, record->event.pressed, now);
+                break;
+            default:
+                break;
+        }
     }
 
     /* GUI/Win lock (allows release of pre-held Win key so it never sticks) */

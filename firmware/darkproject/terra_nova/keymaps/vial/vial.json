@@ -20,7 +20,8 @@
     {"name": "SOCD", "title": "Toggle A+D SOCD Cleaner (RAM)", "shortName": "SOCD"},
     {"name": "SOCD WS", "title": "Toggle W+S SOCD Cleaner (RAM)", "shortName": "SOCD WS"},
     {"name": "DEBOUNCE", "title": "Toggle g3ms Moonstone Asym vs Sym Eager Debounce (RAM)", "shortName": "DEBOUNCE"},
-    {"name": "KANAGAWA", "title": "Activate Kanagawa Tactical RGB Shader (RAM)", "shortName": "KANAGAWA"}
+    {"name": "KANAGAWA", "title": "Activate Kanagawa Tactical RGB Shader (RAM)", "shortName": "KANAGAWA"},
+    {"name": "CS TRAIN", "title": "Toggle CS2 Movement Trainer in Game Mode (RAM)", "shortName": "CS TRAIN"}
   ],
   "layouts": {
     "keymap": [

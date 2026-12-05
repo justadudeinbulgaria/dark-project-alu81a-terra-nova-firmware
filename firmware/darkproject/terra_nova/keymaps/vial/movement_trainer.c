@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "movement_trainer.h"
+#include <string.h>
+
+static inline uint32_t mt_diff32(uint32_t now, uint32_t prev) {
+    return (uint32_t)(now - prev);
+}
+
+void mt_init(mt_state_t *st) {
+    memset(st, 0, sizeof(*st));
+}
+
+void mt_clear_transient(mt_state_t *st) {
+    st->bhop_airborne  = false;
+    st->bhop_grade     = MT_GRADE_IDLE;
+    st->strafe_grade   = MT_GRADE_IDLE;
+    st->cj_grade       = MT_GRADE_IDLE;
+    st->overlap_active = false;
+    st->a_up_valid     = false;
+    st->d_up_valid     = false;
+}
+
+bool mt_toggle(mt_state_t *st, bool hw_game_mode, bool pressed) {
+    if (!hw_game_mode) {
+        return true; /* Pass KC_HOME through in Normal Mode */
+    }
+    if (pressed) {
+        st->trainer_on = !st->trainer_on;
+        mt_clear_transient(st);
+    }
+    return false; /* Swallow key in Game Mode so zero HID packets go to CS2/OS */
+}
+
+void mt_tick(mt_state_t *st, bool trainer_live, uint32_t now_ms) {
+    if (st->bhop_airborne && mt_diff32(now_ms, st->bhop_takeoff_ts) > BHOP_CHAIN_TIMEOUT_MS) {
+        st->bhop_airborne = false;
+    }
+
+    if (trainer_live && st->overlap_active && st->key_a_held && st->key_d_held) {
+        if (mt_diff32(now_ms, st->overlap_start_ts) > 4U) {
+            st->strafe_grade = MT_GRADE_LATE_OVERLAP; /* RED: Overlapping A+D (>4 ms) */
+            st->strafe_fb_ts = now_ms;
+        }
+    }
+}
+
+void mt_on_a(mt_state_t *st, bool trainer_live, bool pressed, uint32_t now_ms) {
+    st->key_a_held = pressed;
+    if (pressed) {
+        if (trainer_live) {
+            if (st->key_d_held) {
+                st->overlap_start_ts = now_ms;
+                st->overlap_active   = true;
+            } else if (st->d_up_valid) {
+                uint32_t gap = mt_diff32(now_ms, st->d_up_ts);
+                if (gap <= 14U) {
+                    st->strafe_grade = MT_GRADE_PERF; /* PERF <= 14 ms */
+                    st->strafe_fb_ts = now_ms;
+                } else if (gap <= 55U) {
+                    st->strafe_grade = MT_GRADE_EARLY_GAP; /* WIDE GAP */
+                    st->strafe_fb_ts = now_ms;
+                }
+            }
+        }
+    } else {
+        st->a_up_ts        = now_ms;
+        st->a_up_valid     = true;
+        st->overlap_active = false;
+    }
+}
+
+void mt_on_d(mt_state_t *st, bool trainer_live, bool pressed, uint32_t now_ms) {
+    st->key_d_held = pressed;
+    if (pressed) {
+        if (trainer_live) {
+            if (st->key_a_held) {
+                st->overlap_start_ts = now_ms;
+                st->overlap_active   = true;
+            } else if (st->a_up_valid) {
+                uint32_t gap = mt_diff32(now_ms, st->a_up_ts);
+                if (gap <= 14U) {
+                    st->strafe_grade = MT_GRADE_PERF; /* PERF <= 14 ms */
+                    st->strafe_fb_ts = now_ms;
+                } else if (gap <= 55U) {
+                    st->strafe_grade = MT_GRADE_EARLY_GAP; /* WIDE GAP */
+                    st->strafe_fb_ts = now_ms;
+                }
+            }
+        }
+    } else {
+        st->d_up_ts        = now_ms;
+        st->d_up_valid     = true;
+        st->overlap_active = false;
+    }
+}
+
+void mt_on_ctrl(mt_state_t *st, bool pressed, uint32_t now_ms) {
+    st->ctrl_held = pressed;
+    if (pressed) {
+        st->ctrl_down_ts    = now_ms;
+        st->ctrl_down_valid = true;
+    } else {
+        st->ctrl_up_ts    = now_ms;
+        st->ctrl_up_valid = true;
+    }
+}
+
+void mt_on_space(mt_state_t *st, bool trainer_live, bool pressed, uint32_t now_ms) {
+    st->spc_held = pressed;
+    if (!pressed || !trainer_live) {
+        return;
+    }
+
+    uint32_t since_ctrl_up   = st->ctrl_up_valid ? mt_diff32(now_ms, st->ctrl_up_ts) : UINT32_MAX;
+    uint32_t since_ctrl_down = st->ctrl_down_valid ? mt_diff32(now_ms, st->ctrl_down_ts) : UINT32_MAX;
+
+    /* 1. Check Jumpbug vs Crouch-Jump Sync against LCtrl */
+    if (!st->ctrl_held && since_ctrl_up <= 45U) {
+        /* Attempted Jumpbug (-Ctrl right before +Space) */
+        if (since_ctrl_up >= 1U && since_ctrl_up <= 16U) {
+            st->cj_grade = MT_GRADE_JUMPBUG; /* Neon Magenta: 1-tick Jumpbug sync! */
+        } else {
+            st->cj_grade = MT_GRADE_LATE_OVERLAP; /* Red: Released Ctrl too early (>16 ms) or 0 ms */
+        }
+        st->cj_fb_ts = now_ms;
+    } else if (st->ctrl_held) {
+        if (st->bhop_airborne && mt_diff32(now_ms, st->bhop_takeoff_ts) > 400U) {
+            /* Landed mid-bhop with Ctrl still held -> Failed Jumpbug (still ducked) */
+            st->cj_grade = MT_GRADE_LATE_OVERLAP;
+            st->cj_fb_ts = now_ms;
+        } else if (since_ctrl_down <= 120U) {
+            /* Standing Takeoff Crouch-Jump (+Ctrl before +Space) */
+            if (since_ctrl_down >= 4U && since_ctrl_down <= 28U) {
+                st->cj_grade = MT_GRADE_PERF; /* Emerald: Crisp 1-tick 66-unit Crouch-Jump */
+            } else {
+                st->cj_grade = MT_GRADE_WARN; /* Amber: Pre-crouched too early (>28 ms) or 0-3 ms */
+            }
+            st->cj_fb_ts = now_ms;
+        }
+    }
+
+    /* 2. Check Flat-Ground Bhop Rhythm */
+    if (st->bhop_airborne) {
+        uint32_t dt     = mt_diff32(now_ms, st->bhop_takeoff_ts);
+        uint32_t target = (st->ctrl_held || since_ctrl_up <= 30U) ? BHOP_AIRTIME_CROUCH_MS : BHOP_AIRTIME_STAND_MS;
+
+        if (dt >= 450U && dt <= 1000U) {
+            int32_t err = (int32_t)dt - (int32_t)target;
+            if (err >= -BHOP_PERF_WINDOW_MS && err <= BHOP_PERF_WINDOW_MS) {
+                st->bhop_grade = MT_GRADE_PERF;
+            } else if (err < -BHOP_PERF_WINDOW_MS) {
+                st->bhop_grade = MT_GRADE_EARLY_GAP;
+            } else {
+                st->bhop_grade = MT_GRADE_LATE_OVERLAP;
+            }
+            st->bhop_fb_ts = now_ms;
+        }
+    }
+
+    st->bhop_takeoff_ts = now_ms;
+    st->bhop_airborne   = true;
+}
