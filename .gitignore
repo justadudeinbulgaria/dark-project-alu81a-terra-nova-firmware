@@ -1,6 +1,7 @@
 # Build & upstream QMK tree
 vial-qmk/
 .venv/
+.toolchain/
 .superpowers/
 __pycache__/
 *.pyc

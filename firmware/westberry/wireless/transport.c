@@ -4,6 +4,7 @@
 #include "quantum.h"
 #include "module.h"
 #include "usb_main.h"
+#include "usb_device_state.h"
 #include "transport.h"
 
 #ifndef USB_POWER_DOWN_DELAY
@@ -21,7 +22,7 @@ void wls_transport_enable(bool enable) {
     if (enable) {
         if (host_get_driver() != &wireless_driver) {
             host_set_driver(&wireless_driver);
-            keyboard_protocol = true; // default with true
+            usb_device_state_set_protocol(USB_PROTOCOL_REPORT); // default report protocol for NKRO in wireless mode
         }
     } else {
         if (*md_getp_state() == MD_STATE_CONNECTED) {

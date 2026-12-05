@@ -214,9 +214,12 @@ void wireless_devs_change_kb(uint8_t old_devs, uint8_t new_devs, bool reset) __a
 void wireless_devs_change_kb(uint8_t old_devs, uint8_t new_devs, bool reset) {}
 
 void wireless_devs_change(uint8_t old_devs, uint8_t new_devs, bool reset) {
-    bool changed = (old_devs == DEVS_USB) ? (new_devs != DEVS_USB) : (new_devs == DEVS_USB);
+    extern host_driver_t chibios_driver;
+    bool changed         = (old_devs == DEVS_USB) ? (new_devs != DEVS_USB) : (new_devs == DEVS_USB);
+    bool driver_mismatch = (new_devs != DEVS_USB) ? (host_get_driver() != &wireless_driver)
+                                                  : (host_get_driver() != &chibios_driver);
 
-    if (changed) {
+    if (changed || driver_mismatch) {
         set_transport((new_devs != DEVS_USB) ? TRANSPORT_WLS : TRANSPORT_USB);
     }
 
