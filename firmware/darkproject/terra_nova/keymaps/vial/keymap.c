@@ -419,7 +419,7 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     if (record->event.pressed) {
         tn_wake_stage1_rgb_if_asleep();
         if (!vis_hw_game_mode && !g_rgb_user_off) {
-            kanagawa_inject_ripple(record->event.key.row, record->event.key.col);
+            kanagawa_inject_ripple(record->event.key.row, record->event.key.col, keycode == KC_SPC);
         }
     }
 

@@ -5,9 +5,15 @@
  *   Esc=(0,0), F1..F12=(0,1..12), Home=(1,14), End=(2,14), Enter=(3,12),
  *   PgUp=(3,13), Z..V=(4,1..4), PgDn=(4,13), LCtrl=(5,0), LWin=(5,1), Space=(5,3).
  *
- * Uses a 2x sub-grid (12x30 = 360 cells, 1,440 bytes SRAM double-buffered Q8.8)
- * with physical LED (x,y) bilinear sampling and dual-harmonic ocean swells,
- * zero floating-point math, and zero EEPROM wear.
+ * Mode C (Normal Mode): Living Kanagawa Seascape (~120 bytes SRAM, zero float math, zero EEPROM wear):
+ *   - Esc (0,0)  : Radiant golden Sun with gentle solar pulse
+ *   - Upper rows : Warm sunrise/dusk sky (non-water amber -> dusty rose-plum) + drifting warm clouds
+ *   - Lower rows : Dark Prussian-blue -> abyssal ocean rising up to Row 2 / Row 1
+ *   - Typing     : Launches small travelling waves across the ocean + tracks typing speed (WPM energy)
+ *   - Spacebar or fast typing: Surges huge whitecap Great Waves up through Row 1 & Row 0 (F-row)!
+ *
+ * Mode B (Game Mode + Desktop): Calm dark indigo idle + balanced Ochre Esc + armed Trainer indicator
+ * Mode A (Game Mode + CS2 Tactical): Zero-flicker CS2 key map + SOCD + C4 bar + Movement Trainer HUD
  */
 
 RGB_MATRIX_EFFECT(KANAGAWA_TACTICAL)
@@ -17,179 +23,302 @@ RGB_MATRIX_EFFECT(KANAGAWA_TACTICAL)
 #include "quantum.h"
 #include "tn_state.h"
 
-#define WAVE_SUB_ROWS 12
-#define WAVE_SUB_COLS 30
-#define WAVE_STEP_MS  16 /* ~60 FPS physics tick */
+#define SEA_STEP_MS        16U  /* ~60 FPS animation tick */
+#define SEA_MAX_WAVES      8U   /* Simultaneous travelling wave packets */
+#define SEA_BASE_WATER_Q4  310  /* Resting waterline in Q4 (Row 0=0, Row 1=160, Row 2=320, Row 5=800) */
+#define SEA_FAST_ENERGY    720U /* Typing energy threshold that spawns extra big waves */
+#define SEA_BIG_COOLDOWN   460U /* Min ms between auto-spawned fast-typing big waves */
 
-/* Double-buffered 12x30 Q8.8 fixed-point wave heightfields (1,440 bytes SRAM) */
-static int16_t  wave_buf[2][WAVE_SUB_ROWS][WAVE_SUB_COLS];
-static uint8_t  wave_cur    = 0;
-static uint32_t wave_timer  = 0;
-static uint8_t  drift_phase = 0;
-static uint8_t  cross_phase = 0;
+typedef struct {
+    int16_t  pos_q4;   /* Horizontal center in Q4 (0..2400 maps to x=0..150) */
+    int16_t  vel_q4;   /* Horizontal speed per 16 ms tick */
+    int16_t  amp_q4;   /* Peak upward wave lift in Q4 */
+    uint16_t w_front;  /* Leading-edge half-width (steeper wave face) */
+    uint16_t w_back;   /* Trailing-edge half-width (longer wave tail) */
+    uint8_t  decay;    /* Per-tick amplitude decay in Q4 */
+    bool     active;
+} sea_wave_t;
 
-static inline void wave_add_clamped(uint8_t buf, int8_t r, int8_t c, int16_t delta) {
-    if (r < 0 || r >= WAVE_SUB_ROWS || c < 0 || c >= WAVE_SUB_COLS) {
-        return;
+static sea_wave_t g_waves[SEA_MAX_WAVES];
+static uint32_t   g_sea_timer      = 0;
+static uint32_t   g_big_wave_ts    = 0;
+static uint16_t   g_typing_energy  = 0; /* Smoothly tracks typing cadence (0..1400) */
+static uint16_t   g_cloud_accum    = 0; /* Sub-pixel cloud drift accumulator */
+static uint8_t    g_swell_phase    = 0;
+static uint8_t    g_chop_phase     = 0;
+static uint8_t    g_sun_phase      = 0;
+
+static void sea_spawn_wave(int16_t start_x_q4, int16_t vel_q4, int16_t amp_q4, uint16_t w_front, uint16_t w_back, uint8_t decay) {
+    /* Prefer an inactive slot; otherwise recycle the weakest active wave */
+    uint8_t slot    = 0;
+    int16_t min_amp = 32767;
+    for (uint8_t i = 0; i < SEA_MAX_WAVES; i++) {
+        if (!g_waves[i].active) {
+            slot = i;
+            break;
+        }
+        if (g_waves[i].amp_q4 < min_amp) {
+            min_amp = g_waves[i].amp_q4;
+            slot    = i;
+        }
     }
-    int32_t v = (int32_t)wave_buf[buf][r][c] + delta;
-    if (v >  2200) v =  2200;
-    if (v < -2200) v = -2200;
-    wave_buf[buf][r][c] = (int16_t)v;
+
+    g_waves[slot].pos_q4  = start_x_q4;
+    g_waves[slot].vel_q4  = vel_q4;
+    g_waves[slot].amp_q4  = amp_q4;
+    g_waves[slot].w_front = w_front;
+    g_waves[slot].w_back  = w_back;
+    g_waves[slot].decay   = decay;
+    g_waves[slot].active  = true;
 }
 
 /* Called from process_record_user() on keydown in Normal Mode */
-void kanagawa_inject_ripple(uint8_t row, uint8_t col) {
+void kanagawa_inject_ripple(uint8_t row, uint8_t col, bool big_wave) {
     if (row >= MATRIX_ROWS || col >= MATRIX_COLS) {
         return;
     }
 
-    uint8_t sr, sc;
-    uint8_t led_idx = g_led_config.matrix_co[row][col];
-    if (led_idx != NO_LED && led_idx < RGB_MATRIX_LED_COUNT) {
-        uint8_t px = g_led_config.point[led_idx].x;
-        uint8_t py = g_led_config.point[led_idx].y;
-        if (px > 150U) px = 150U;
-        if (py > 50U)  py = 50U;
-        sr = (uint8_t)(((uint16_t)py * (WAVE_SUB_ROWS - 1U) + 25U) / 50U);
-        sc = (uint8_t)(((uint16_t)px * (WAVE_SUB_COLS - 1U) + 75U) / 150U);
+    uint32_t now = timer_read32();
+
+    /* Raise typing speed energy (decays smoothly when pausing) */
+    uint16_t boost = big_wave ? 260U : 175U;
+    if (g_typing_energy + boost > 1400U) {
+        g_typing_energy = 1400U;
     } else {
-        sr = (uint8_t)(row * 2U + 1U);
-        sc = (uint8_t)(col * 2U + 1U);
-        if (sr >= WAVE_SUB_ROWS) sr = WAVE_SUB_ROWS - 1U;
-        if (sc >= WAVE_SUB_COLS) sc = WAVE_SUB_COLS - 1U;
+        g_typing_energy = (uint16_t)(g_typing_energy + boost);
     }
 
-    int8_t cr = (int8_t)sr;
-    int8_t cc = (int8_t)sc;
+    if (big_wave) {
+        /* Spacebar: launch a huge whitecap Great Wave sweeping left -> right up to Row 0/1 */
+        g_big_wave_ts = now;
+        sea_spawn_wave(-240, 34, 340, 320, 500, 1);
+        return;
+    }
 
-    /* Circular splash kernel on 12x30 sub-grid for crisp multi-ring concentric ripples */
-    wave_buf[wave_cur][cr][cc] = -1800;
-    wave_add_clamped(wave_cur, cr - 1, cc,     -760);
-    wave_add_clamped(wave_cur, cr + 1, cc,     -760);
-    wave_add_clamped(wave_cur, cr,     cc - 1, -760);
-    wave_add_clamped(wave_cur, cr,     cc + 1, -760);
-    wave_add_clamped(wave_cur, cr - 1, cc - 1, -360);
-    wave_add_clamped(wave_cur, cr - 1, cc + 1, -360);
-    wave_add_clamped(wave_cur, cr + 1, cc - 1, -360);
-    wave_add_clamped(wave_cur, cr + 1, cc + 1, -360);
-    wave_add_clamped(wave_cur, cr - 2, cc,     -160);
-    wave_add_clamped(wave_cur, cr + 2, cc,     -160);
-    wave_add_clamped(wave_cur, cr,     cc - 2, -160);
-    wave_add_clamped(wave_cur, cr,     cc + 2, -160);
+    /* Normal typing: small wave travelling across the keyboard from near the left/key column */
+    uint8_t px = 20U;
+    uint8_t led_idx = g_led_config.matrix_co[row][col];
+    if (led_idx != NO_LED && led_idx < RGB_MATRIX_LED_COUNT) {
+        px = g_led_config.point[led_idx].x;
+        if (px > 150U) px = 150U;
+    }
+
+    /* Start small wave near left side (or slightly behind typed key) so it visibly rolls across */
+    int16_t start_x = (px > 75U) ? (int16_t)((int16_t)(px - 75U) * 16) : -120;
+    int16_t amp     = (int16_t)(135 + (g_typing_energy >> 4)); /* Grows taller as you type faster */
+    if (amp > 215) amp = 215;
+    sea_spawn_wave(start_x, 42, amp, 190, 290, 2);
+
+    /* Sustained fast typing automatically sends big breaking waves rolling across the board */
+    if (g_typing_energy >= SEA_FAST_ENERGY && timer_elapsed32(g_big_wave_ts) >= SEA_BIG_COOLDOWN) {
+        g_big_wave_ts   = now;
+        int16_t big_amp = (int16_t)(280 + ((g_typing_energy - SEA_FAST_ENERGY) >> 3));
+        if (big_amp > 360) big_amp = 360;
+        sea_spawn_wave(-240, 36, big_amp, 300, 480, 1);
+    }
 }
 
 static inline uint8_t tn_lerp_u8(uint8_t a, uint8_t b, uint8_t t) {
     return (uint8_t)(a + (((int16_t)(b - a) * t) >> 8));
 }
 
-/* 5-stop darker Prussian Blue Great Wave palette:
- *   h <= -800 : Abyssal Midnight   (1,   4,  20)
- *   h =  -200 : Deep Prussian Navy (3,  14,  52)   <-- rich dark-blue resting/initial ocean
- *   h =  +260 : Indigo Swell Body  (10, 42,  98)
- *   h =  +640 : Pelagic Teal Crest (28, 122, 158)
- *   h >= +1024: Great Wave Foam    (222, 240, 250) */
-static inline void height_to_kanagawa_rgb(int16_t h, uint8_t scale, uint8_t *r, uint8_t *g, uint8_t *b) {
-    if (h < -800) h = -800;
-    if (h > 1024) h = 1024;
-
-    uint8_t out_r, out_g, out_b;
-    if (h < -200) {
-        uint8_t t = (uint8_t)((((int32_t)(h + 800)) * 255) / 600);
-        out_r     = tn_lerp_u8(1,  3,  t);
-        out_g     = tn_lerp_u8(4,  14, t);
-        out_b     = tn_lerp_u8(20, 52, t);
-    } else if (h < 260) {
-        uint8_t t = (uint8_t)((((int32_t)(h + 200)) * 255) / 460);
-        out_r     = tn_lerp_u8(3,  10, t);
-        out_g     = tn_lerp_u8(14, 42, t);
-        out_b     = tn_lerp_u8(52, 98, t);
-    } else if (h < 640) {
-        uint8_t t = (uint8_t)((((int32_t)(h - 260)) * 255) / 380);
-        out_r     = tn_lerp_u8(10, 28,  t);
-        out_g     = tn_lerp_u8(42, 122, t);
-        out_b     = tn_lerp_u8(98, 158, t);
-    } else {
-        uint8_t t = (uint8_t)((((int32_t)(h - 640)) * 255) / 384);
-        out_r     = tn_lerp_u8(28,  222, t);
-        out_g     = tn_lerp_u8(122, 240, t);
-        out_b     = tn_lerp_u8(158, 250, t);
-    }
-
-    *r = (uint8_t)(((uint16_t)out_r * scale) >> 8);
-    *g = (uint8_t)(((uint16_t)out_g * scale) >> 8);
-    *b = (uint8_t)(((uint16_t)out_b * scale) >> 8);
-}
-
-/* Advance 12x30 discrete 2D Verlet wave equation once every 16 ms (~75 us @ 96 MHz) */
-static void step_water_physics(void) {
-    if (timer_elapsed32(wave_timer) < WAVE_STEP_MS) {
+/* Advance seascape physics once every 16 ms (~60 FPS, <30 us on WB32 @ 96 MHz) */
+static void step_seascape_physics(void) {
+    if (timer_elapsed32(g_sea_timer) < SEA_STEP_MS) {
         return;
     }
-    wave_timer = timer_read32();
-    drift_phase += 3;
-    cross_phase += 5;
+    g_sea_timer = timer_read32();
 
-    uint8_t prev = wave_cur ^ 1U;
+    /* Slow drifting clouds + gentle solar pulse + rolling ocean swell */
+    g_cloud_accum += 3U; /* ~1 step every 5 ticks -> smooth, unhurried cloud drift */
+    g_sun_phase   += 1U;
+    g_swell_phase += (uint8_t)(2U + (g_typing_energy >> 8)); /* Faster swell during brisk typing */
+    g_chop_phase  += (uint8_t)(4U + (g_typing_energy >> 7));
 
-    for (uint8_t r = 0; r < WAVE_SUB_ROWS; r++) {
-        for (uint8_t c = 0; c < WAVE_SUB_COLS; c++) {
-            int16_t n_up = (r > 0)                 ? wave_buf[wave_cur][r - 1][c] : wave_buf[wave_cur][r][c];
-            int16_t n_dn = (r < WAVE_SUB_ROWS - 1) ? wave_buf[wave_cur][r + 1][c] : wave_buf[wave_cur][r][c];
-            int16_t n_lt = (c > 0)                 ? wave_buf[wave_cur][r][c - 1] : wave_buf[wave_cur][r][c];
-            int16_t n_rt = (c < WAVE_SUB_COLS - 1) ? wave_buf[wave_cur][r][c + 1] : wave_buf[wave_cur][r][c];
+    /* Exponential-like smooth decay of typing energy when idle */
+    if (g_typing_energy > 9U) {
+        g_typing_energy -= 9U;
+    } else {
+        g_typing_energy = 0U;
+    }
 
-            int32_t next = ((int32_t)(n_up + n_dn + n_lt + n_rt) >> 1) - wave_buf[prev][r][c];
-            next -= (next >> 6); /* Gentle viscous damping (63/64) so fine rings propagate across board */
-
-            /* Subtle left-edge rolling swell injection */
-            if (c == 0) {
-                int16_t swell = (int16_t)sin8((uint8_t)(drift_phase + (r * 19U))) - 128;
-                next += (swell >> 2);
-            }
-
-            if (next >  2200) next =  2200;
-            if (next < -2200) next = -2200;
-            wave_buf[prev][r][c] = (int16_t)next;
+    for (uint8_t i = 0; i < SEA_MAX_WAVES; i++) {
+        if (!g_waves[i].active) {
+            continue;
+        }
+        g_waves[i].pos_q4 = (int16_t)(g_waves[i].pos_q4 + g_waves[i].vel_q4);
+        if (g_waves[i].amp_q4 > g_waves[i].decay) {
+            g_waves[i].amp_q4 = (int16_t)(g_waves[i].amp_q4 - g_waves[i].decay);
+        } else {
+            g_waves[i].active = false;
+            continue;
+        }
+        if (g_waves[i].pos_q4 > (int16_t)(2400 + g_waves[i].w_back)) {
+            g_waves[i].active = false;
         }
     }
-    wave_cur = prev;
 }
 
-/* Bilinearly sample the 12x30 wavefield at an LED's exact physical (x, y) + layered ocean wavelets */
-static inline int16_t sample_kanagawa_height(uint8_t led_idx) {
+/* Warm Japanese sunrise/dusk sky (non-water amber -> dusty rose-plum) + drifting cream clouds */
+static inline void eval_sky_rgb(uint8_t px, uint8_t py, uint8_t *r, uint8_t *g, uint8_t *b) {
+    uint16_t dist = (uint16_t)px + ((uint16_t)py * 2U);
+    if (dist > 150U) dist = 150U;
+    uint8_t tx = (uint8_t)((dist * 255U) / 150U);
+
+    /* Warm sunlit amber-peach near Esc sun -> dusty rose-plum sky across right side */
+    uint8_t sr = tn_lerp_u8(130, 56, tx);
+    uint8_t sg = tn_lerp_u8(60,  22, tx);
+    uint8_t sb = tn_lerp_u8(20,  46, tx);
+
+    /* Soft warm horizon band around Row 1 (py ~ 10) */
+    if (py >= 8U) {
+        sr = (sr <= 237U) ? (uint8_t)(sr + 18U) : 255U;
+        sg = (sg <= 245U) ? (uint8_t)(sg + 10U) : 255U;
+    }
+
+    /* Drifting clouds moving gently left-to-right across the sky */
+    uint8_t cphase = (uint8_t)(g_cloud_accum >> 2);
+    uint8_t c1     = sin8((uint8_t)((px * 2U) - cphase + (py * 3U)));
+    uint8_t c2     = sin8((uint8_t)((px * 3U) - (uint8_t)(cphase * 2U) - (py * 4U)));
+    uint8_t cloud  = (uint8_t)(((uint16_t)c1 + (uint16_t)c2) >> 1);
+    if (cloud > 156U) {
+        uint16_t ct16 = (uint16_t)(cloud - 156U) * 3U;
+        uint8_t  ct   = (ct16 > 240U) ? 240U : (uint8_t)ct16;
+        /* Soft sunlit cloud ivory/peach */
+        sr = tn_lerp_u8(sr, 222, ct);
+        sg = tn_lerp_u8(sg, 198, ct);
+        sb = tn_lerp_u8(sb, 178, ct);
+    }
+
+    *r = sr;
+    *g = sg;
+    *b = sb;
+}
+
+/* Dark Prussian-blue ocean shading with pelagic teal shoulders & whitecap foam crests */
+static inline void eval_ocean_rgb(int16_t depth_q4, int16_t lift_q4, uint8_t px, uint8_t py, uint8_t *r, uint8_t *g, uint8_t *b) {
+    /* Subtle underwater current shimmer so deep ocean isn't static */
+    int16_t shimmer = (int16_t)sin8((uint8_t)((px * 3U) - g_chop_phase + (py * 4U))) - 128;
+
+    if (depth_q4 < 85) {
+        /* Surface / Wave Crest / Breaking Foam zone */
+        int32_t foam32 = ((int32_t)(lift_q4 - 55) * 255) / 235;
+        if (foam32 < 0)   foam32 = 0;
+        if (foam32 > 255) foam32 = 255;
+        uint8_t foam = (uint8_t)foam32;
+
+        /* Idle surface: dark pelagic blue-teal -> Small wave: bright teal -> Big wave: crisp foam white */
+        uint8_t cr = tn_lerp_u8(14,  232, foam);
+        uint8_t cg = tn_lerp_u8(64,  246, foam);
+        uint8_t cb = tn_lerp_u8(116, 255, foam);
+
+        if (depth_q4 <= 0) {
+            *r = cr;
+            *g = cg;
+            *b = cb;
+            return;
+        }
+        uint8_t t = (uint8_t)(((uint16_t)depth_q4 * 255U) / 85U);
+        *r = tn_lerp_u8(cr, 10, t);
+        *g = tn_lerp_u8(cg, 44, t);
+        *b = tn_lerp_u8(cb, 96, t);
+    } else if (depth_q4 < 250) {
+        /* Upper-to-mid ocean: pelagic indigo -> deep dark Prussian blue */
+        uint8_t t = (uint8_t)(((uint16_t)(depth_q4 - 85) * 255U) / 165U);
+        uint8_t or = tn_lerp_u8(10, 3,  t);
+        uint8_t og = tn_lerp_u8(44, 15, t);
+        uint8_t ob = tn_lerp_u8(96, 52, t);
+        int16_t sh = shimmer >> 4; /* -8..+7 */
+        int16_t nb = (int16_t)ob + sh;
+        *r = or;
+        *g = og;
+        *b = (nb < 16) ? 16U : ((nb > 130) ? 130U : (uint8_t)nb);
+    } else {
+        /* Deep ocean -> abyssal midnight seafloor */
+        uint16_t d = (uint16_t)(depth_q4 - 250);
+        if (d > 260U) d = 260U;
+        uint8_t t  = (uint8_t)((d * 255U) / 260U);
+        uint8_t or = tn_lerp_u8(3,  1,  t);
+        uint8_t og = tn_lerp_u8(15, 5,  t);
+        uint8_t ob = tn_lerp_u8(52, 20, t);
+        int16_t sh = shimmer >> 5; /* -4..+3 */
+        int16_t nb = (int16_t)ob + sh;
+        *r = or;
+        *g = og;
+        *b = (nb < 10) ? 10U : (uint8_t)nb;
+    }
+}
+
+/* Render Mode C (Normal Mode) living seascape at an LED's exact physical (x, y) */
+static inline void render_seascape_led(uint8_t row, uint8_t col, uint8_t led_idx, uint8_t brightness, uint8_t *r, uint8_t *g, uint8_t *b) {
+    /* Esc (0,0): Radiant Golden Sun shining above the sky and clouds */
+    if (row == 0 && col == 0) {
+        uint8_t pulse = sin8(g_sun_phase);
+        uint8_t sr    = tn_lerp_u8(230, 255, pulse);
+        uint8_t sg    = tn_lerp_u8(148, 186, pulse);
+        uint8_t sb    = tn_lerp_u8(26,  52,  pulse);
+        *r = (uint8_t)(((uint16_t)sr * brightness) >> 8);
+        *g = (uint8_t)(((uint16_t)sg * brightness) >> 8);
+        *b = (uint8_t)(((uint16_t)sb * brightness) >> 8);
+        return;
+    }
+
     uint8_t px = g_led_config.point[led_idx].x;
     uint8_t py = g_led_config.point[led_idx].y;
     if (px > 150U) px = 150U;
     if (py > 50U)  py = 50U;
 
-    uint16_t fx = (uint16_t)(((uint32_t)px * ((WAVE_SUB_COLS - 1U) * 256U)) / 150U);
-    uint16_t fy = (uint16_t)(((uint32_t)py * ((WAVE_SUB_ROWS - 1U) * 256U)) / 50U);
+    int16_t px_q4 = (int16_t)((uint16_t)px << 4);
+    int16_t py_q4 = (int16_t)((uint16_t)py << 4);
 
-    uint8_t c0 = (uint8_t)(fx >> 8);
-    uint8_t tx = (uint8_t)(fx & 0xFFU);
-    uint8_t r0 = (uint8_t)(fy >> 8);
-    uint8_t ty = (uint8_t)(fy & 0xFFU);
-    uint8_t c1 = (c0 + 1U < WAVE_SUB_COLS) ? (uint8_t)(c0 + 1U) : c0;
-    uint8_t r1 = (r0 + 1U < WAVE_SUB_ROWS) ? (uint8_t)(r0 + 1U) : r0;
+    /* Ambient rolling ocean swell (grows choppier with typing speed) */
+    int16_t s1        = (int16_t)sin8((uint8_t)((px * 2U) - g_swell_phase)) - 128;
+    int16_t s2        = (int16_t)sin8((uint8_t)((px * 4U) - g_chop_phase)) - 128;
+    int16_t amb_scale = (int16_t)(34 + (g_typing_energy >> 4));
+    int32_t lift_q4   = (((int32_t)s1 * amb_scale) >> 7) + (((int32_t)s2 * (amb_scale >> 1)) >> 7) + (int32_t)(g_typing_energy >> 4);
+    if (lift_q4 < -30) lift_q4 = -30;
 
-    int16_t h00   = wave_buf[wave_cur][r0][c0];
-    int16_t h01   = wave_buf[wave_cur][r0][c1];
-    int16_t h10   = wave_buf[wave_cur][r1][c0];
-    int16_t h11   = wave_buf[wave_cur][r1][c1];
-    int32_t h_top = h00 + (((int32_t)(h01 - h00) * tx) >> 8);
-    int32_t h_bot = h10 + (((int32_t)(h11 - h10) * tx) >> 8);
-    int32_t h_sim = h_top + (((h_bot - h_top) * ty) >> 8);
+    /* Add all active travelling waves (small typing waves & huge Space/fast-typing Great Waves) */
+    for (uint8_t i = 0; i < SEA_MAX_WAVES; i++) {
+        if (!g_waves[i].active) {
+            continue;
+        }
+        int32_t dx = (int32_t)px_q4 - (int32_t)g_waves[i].pos_q4;
+        if (dx >= -(int32_t)g_waves[i].w_back && dx <= (int32_t)g_waves[i].w_front) {
+            uint16_t span = (dx >= 0) ? g_waves[i].w_front : g_waves[i].w_back;
+            uint16_t adx  = (uint16_t)((dx >= 0) ? dx : -dx);
+            uint32_t u    = 256U - (((uint32_t)adx * 256U) / span);
+            uint32_t hump = (u * u) >> 8; /* Smooth quadratic breaking-wave crest */
+            lift_q4 += ((int32_t)g_waves[i].amp_q4 * (int32_t)hump) >> 8;
+        }
+    }
 
-    /* Dual-harmonic travelling Hokusai ocean swells + fine diagonal capillary wavelets */
-    int16_t swell1  = (int16_t)sin8((uint8_t)((px * 2U) - drift_phase + (py * 3U))) - 128;
-    int16_t swell2  = (int16_t)sin8((uint8_t)((px * 4U) + cross_phase - (py * 5U))) - 128;
-    int32_t ambient = ((int32_t)swell1 * 3) + ((int32_t)swell2 * 2) - 140;
+    int16_t surf_y_q4 = (int16_t)(SEA_BASE_WATER_Q4 - lift_q4);
+    if (surf_y_q4 < -10) surf_y_q4 = -10; /* Clamp so big wave foam caps crest cleanly on Row 0 */
 
-    int32_t total = h_sim + ambient;
-    if (total >  2048) total =  2048;
-    if (total < -2048) total = -2048;
-    return (int16_t)total;
+    int16_t depth_q4 = (int16_t)(py_q4 - surf_y_q4);
+    uint8_t out_r, out_g, out_b;
+
+    if (depth_q4 <= -65) {
+        /* Pure Sky + Clouds above the wave */
+        eval_sky_rgb(px, py, &out_r, &out_g, &out_b);
+    } else if (depth_q4 < -10) {
+        /* Anti-aliased shoreline transition from sky into wave crest */
+        uint8_t sky_r, sky_g, sky_b, sea_r, sea_g, sea_b;
+        eval_sky_rgb(px, py, &sky_r, &sky_g, &sky_b);
+        eval_ocean_rgb(0, (int16_t)lift_q4, px, py, &sea_r, &sea_g, &sea_b);
+        uint8_t blend = (uint8_t)(((uint16_t)(depth_q4 + 65) * 255U) / 55U);
+        out_r = tn_lerp_u8(sky_r, sea_r, blend);
+        out_g = tn_lerp_u8(sky_g, sea_g, blend);
+        out_b = tn_lerp_u8(sky_b, sea_b, blend);
+    } else {
+        /* Ocean body + breaking wave crest */
+        eval_ocean_rgb(depth_q4, (int16_t)lift_q4, px, py, &out_r, &out_g, &out_b);
+    }
+
+    *r = (uint8_t)(((uint16_t)out_r * brightness) >> 8);
+    *g = (uint8_t)(((uint16_t)out_g * brightness) >> 8);
+    *b = (uint8_t)(((uint16_t)out_b * brightness) >> 8);
 }
 
 /* Helper to translate Movement Trainer grade (1..5) to RGB */
@@ -356,7 +485,7 @@ static bool KANAGAWA_TACTICAL(effect_params_t *params) {
     bool    show_game_idle = (vis_hw_game_mode && !vis_ghub_game_active);
 
     if (led_min == 0 && !show_tactical && !show_game_idle) {
-        step_water_physics();
+        step_seascape_physics();
     }
 
     const mt_state_t *mt = tn_get_mt_state();
@@ -390,15 +519,8 @@ static bool KANAGAWA_TACTICAL(effect_params_t *params) {
                     out_b = (uint8_t)(((uint16_t)48 * brightness) >> 8);
                 }
             } else {
-                /* MODE C: Normal Mode -> Live 60 FPS Detailed Dark-Blue Kanagawa 2D Water Solver */
-                if ((r == 0 && c == 0) || (r == 3 && c == 12)) {
-                    /* Novelty Esc (0,0) + ANSI Enter (3,12) Balanced Boat Ochre anchors */
-                    out_r = (uint8_t)(((uint16_t)128 * brightness) >> 8);
-                    out_g = (uint8_t)(((uint16_t)94  * brightness) >> 8);
-                    out_b = (uint8_t)(((uint16_t)46  * brightness) >> 8);
-                } else {
-                    height_to_kanagawa_rgb(sample_kanagawa_height(led_idx), brightness, &out_r, &out_g, &out_b);
-                }
+                /* MODE C: Normal Mode -> Living Seascape (Sun + Clouds + Sky + Travelling Ocean Waves) */
+                render_seascape_led(r, c, led_idx, brightness, &out_r, &out_g, &out_b);
             }
 
             rgb_matrix_set_color(led_idx, out_r, out_g, out_b);

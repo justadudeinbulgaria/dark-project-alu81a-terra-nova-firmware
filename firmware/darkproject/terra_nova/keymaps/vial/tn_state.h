@@ -56,7 +56,7 @@ extern uint8_t vis_c4_leds_lit;      /* Live CS2 C4 countdown bar (0..12 on F1..
 extern uint8_t vis_active_slot;      /* Live CS2 weapon slot (1..5) */
 
 /* Defined inside rgb_matrix_user.inc when RGB_MATRIX_CUSTOM_USER is enabled */
-void kanagawa_inject_ripple(uint8_t row, uint8_t col);
+void kanagawa_inject_ripple(uint8_t row, uint8_t col, bool big_wave);
 
 /* Runtime getters/setters in RAM for rgb_shaders.c, rawhid_vendor.c, and custom_debounce.c */
 bool                tn_is_gaming_mode(void);
