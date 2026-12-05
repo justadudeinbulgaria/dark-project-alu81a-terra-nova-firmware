@@ -1,0 +1,15 @@
+# Build & upstream QMK tree
+vial-qmk/
+.venv/
+.superpowers/
+__pycache__/
+*.pyc
+*.bin
+*.elf
+*.o
+*.d
+*.map
+
+# Keep raw personal flash dump local (checksums stay tracked)
+backups/stock_backup.bin
+backups/*.zip
