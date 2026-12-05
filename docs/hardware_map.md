@@ -121,20 +121,20 @@ Every pin below is **explicitly proven** as an Output or Alternate-Function Outp
 
 ---
 
-## 8. Final Release (`v1.1.0` — `darkproject/terra_nova:vial`) Build Metrics & Live Verification
+## 8. Final Release (`v1.2.0` — `darkproject/terra_nova:vial`) Build Metrics & Live Verification
 
-| Metric | Stock V0020 | Flash 1 (`bringup`) | `v1.1.0` (`vial` Full Custom + Safe Mode, Custom Seascape, Audio Waves & UART Fix) |
+| Metric | Stock V0020 | Flash 1 (`bringup`) | `v1.2.0` (`vial` Full Custom + Hardware OSD Bar, Safe Mode, Custom Seascape, Audio Waves & Native Apps) |
 |---|---|---|---|
-| Binary Size (Flash) | 69,184 B | 38,532 B | **70,520 B** (`53.8%` of 128 KB target / `26.9%` of 256 KB die) |
-| SRAM Static (`.data`+`.bss`+stacks) | ~13 KB | 12,856 B (`15,816 B` free) | **23,412 B** (`5,260 B` free below `0x20007000`; shared Seascape/Game RAM overlay + `21 B` Custom Theme slot + 0 B Audio Pulse + 0 B SRAM partitioned `.rodata` Bloom filters) |
+| Binary Size (Flash) | 69,184 B | 38,532 B | **71,232 B** (`54.3%` of 128 KB target / `27.2%` of 256 KB die) |
+| SRAM Static (`.data`+`.bss`+stacks) | ~13 KB | 12,856 B (`15,816 B` free) | **23,428 B** (`5,244 B` free below `0x20007000`; shared Seascape/Game RAM overlay + `21 B` Custom Theme + `16 B` Hardware OSD Bar + 0 B Audio Pulse + 0 B SRAM Bloom filters) |
 | External SPI NOR EEPROM Logical / Backing | 2,048 B / 4,096 B | 2,048 B / 4,096 B | **8,192 B / 65,536 B** (1× 64 KB block, 8× wear leveling) |
 | Dynamic Layers | 4 | 4 | **10** (`_WIN`, `_MAC`, `_GAME`, `_FN`, `_USER0.._USER5`) + Layer Lock (`Fn+L`) |
 | Vial Macro Slots / Buffer Size | 16 / ~783 B | 16 / ~1,100 B | **32 / 5,159 B** + On-the-fly RAM Dynamic Macros (`Fn+F4/F5/F6`, 64-event ring) |
 | Tap Dance / Combos / Key Overrides | Limited | Default | **32 / 32 / 32** (`Shift+Backspace=Delete` seeded in slot 0) |
-| RGB Peak Brightness Cap | 100 / 255 | 200 / 255 | **200 / 255** USB (~60% bat, ~40%/30 FPS eco `<=25%`, 3 s sleep fade-out) + **4-Theme Seascape** (Sunset/Night/Dawn + Live Custom Slot `0xFC 0x0B`) + **Audio-Reactive Waves (`0xFC 0x0C`)** + Night Aurora + Rain (`Fn+R`) + 350 ms Cross-Fade + 100% Charge Pulse + WPM Bar (`Fn+Tab`) |
-| Competitive Controls | — | — | **3-Mode SOCD** (`OFF`/`Neutral`/`Last-Input`, **Game Mode only** — permanently disabled in Standard Mode) + Movement Trainer (`Normal`/`Strict <=8 ms`, live dashboard `trainer-live`) + CS2 GSI (HP/Ammo/Flash/DefuseKit/KillPulse) |
-| Safety & USB Security | — | — | **Hardware Safe Mode (`Fn+S`, persisted)**: linker-wrapped `raw_hid_receive` hard-blocks all USB/2.4G writes (VIA/Vial/EEPROM/RGB/macros/matrix/bootloader/vendor incl. `0x0B`/`0x0C`) while physical DFU (`Fn+Bspc` 1.5 s / `Esc` bootmagic) remains active; `Fn+Home` RAM soft-off; `Fn+Del` 3 s hold |
+| RGB Peak Brightness Cap | 100 / 255 | 200 / 255 | **200 / 255** USB (~60% bat, ~40%/30 FPS eco `<=25%`, 3 s sleep fade-out) + **4-Theme Seascape** (`0x0B` Custom) + **Audio-Reactive Waves (`0x0C`)** + **Standard/Game Hardware OSD Bar (`0x0D`)** + Night Aurora + Rain (`Fn+R`) + 350 ms Cross-Fade + 100% Charge Pulse + WPM Bar (`Fn+Tab`) |
+| Competitive Controls | — | — | **3-Mode SOCD** (`OFF`/`Neutral`/`Last-Input`, **Game Mode only** — permanently disabled in Standard Mode) + Movement Trainer (`Normal`/`Strict <=8 ms`, live dashboard `trainer-live`) + CS2/Dota2/LoL integrations |
+| Safety & USB Security | — | — | **Hardware Safe Mode (`Fn+S`, persisted)**: linker-wrapped `raw_hid_receive` hard-blocks all USB/2.4G writes (VIA/Vial/EEPROM/RGB/macros/matrix/bootloader/vendor incl. `0x0B`/`0x0C`/`0x0D`) and purges active alerts/OSD bars immediately; physical DFU (`Fn+Bspc` 1.5 s / `Esc` bootmagic) remains active |
 | Wireless & Debounce Reliability | `sym_defer_g` (5 ms) | `sym_defer_g` (5 ms) | **Sparse bitmask (`__builtin_ctz`) `asym_eager_defer_pk` / `sym_eager_pk` (`Fn+C`)** + auto mode profile (**5 ms Std / 3 ms Game**, `Fn+V` cycles 5/3/8 ms) + RAM **Per-Key Chatter Health Monitor** (`0xFC 0x09`) + **UART `smsg` infinite-retry wedge fix** (`module.c`) |
 | IRQ Vector Parity vs Stock | Baseline | 100% (0 diffs) | **100% (0 diffs)** |
 | `tools/safety_audit.py` | — | PASS | **PASS** (`terra_nova` + `westberry/wireless`) |
-| Live Verification | Stock dump | Wired USB + 2.4G typing + 2.4G Vial `0xFF60` | **Wired USB + Vial v6 (`924 B`, 19 custom keycodes) + live `0xFC 0x0B` Custom Seascape + `0xFC 0x0C` Audio Pulse + `status`/`health`/`flags` over `0xFF60` + Hardware Safe Mode 10/10 pen-test** |
+| Live Verification | Stock dump | Wired USB + 2.4G typing + 2.4G Vial `0xFF60` | **Wired USB + live `0xFC 0x0D` Hardware OSD Bar/EdgeFlash/Clear + Native Rust Daemon Local API (`127.0.0.1:27182`) + `--send` CLI + Vial v6 (`924 B`, 19 custom keycodes) + Hardware Safe Mode 10/10 pen-test** |

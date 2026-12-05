@@ -1,4 +1,4 @@
-# Dark Project ALU81A Terra Nova (V1) — Custom QMK/Vial Firmware & Qt6 Control Center
+# Dark Project ALU81A Terra Nova (V1) — Custom QMK/Vial Firmware, Native Apps & Web Control Center
 
 > [!CAUTION]
 > **STRICT HARDWARE COMPATIBILITY — READ BEFORE FLASHING**
@@ -10,7 +10,7 @@
 >
 > **DO NOT flash this onto ISO variants, V2 / newer PCB revisions, different MCUs, or any other Dark Project keyboard.** Always verify your DFU VID:PID (`0x342D:0xDFA0`) and back up your stock flash first!
 
-Unofficial, open-source community **QMK / Vial** firmware, **Browser WebHID Configurator & WebUSB WB32 Flasher**, and cross-platform **Qt6 (`PySide6` / `PyQt6`)** desktop Control Center for **macOS, Windows, and Linux**.
+Unofficial, open-source community **QMK / Vial** firmware, **Native Compiled Desktop Apps & OS Installers** (macOS `.dmg`/`.pkg`, Windows `Setup.exe`/`.zip`, Linux `.deb`/`.tar.gz`), **Browser WebHID Configurator & WebUSB WB32 Flasher**, and portable **Python Qt6 (`PySide6` / `PyQt6`)** Control Center for **macOS, Windows, and Linux**.
 
 > [!TIP]
 > **Live Web Configurator & WB32 WebUSB Flasher (No Install Needed — Chrome / Edge / Brave / Opera):**
@@ -22,7 +22,7 @@ Unofficial, open-source community **QMK / Vial** firmware, **Browser WebHID Conf
 ## Key Features
 
 ### Performance & Memory Architecture
-- **Dynamic Mode-Exclusive RAM Overlay (`union tn_mode_ram_t`)**: Standard Mode Seascape physics and Game Mode (SOCD + Win-Lock + CS2 Movement Trainer + GSI) share a single static RAM overlay loaded on demand when flipping the physical top-edge switch — zero `malloc`, zero fragmentation, and **0 CPU cycles** spent on the inactive mode (`5,260 B` free SRAM).
+- **Dynamic Mode-Exclusive RAM Overlay (`union tn_mode_ram_t`)**: Standard Mode Seascape physics and Game Mode (SOCD + Win-Lock + CS2 Movement Trainer + GSI) share a single static RAM overlay loaded on demand when flipping the physical top-edge switch — zero `malloc`, zero fragmentation, and **0 CPU cycles** spent on the inactive mode (`5,244 B` free SRAM).
 - **Partitioned 0 B-SRAM `.rodata` 128-bit Bloom Filters**: Rejects **100%** of normal typing keys (`< 0x7800`) in Standard Mode (~2 CPU cycles), **97%** of non-WASD/Space/Ctrl/Win basic keys in Game Mode (~6 cycles), and **84%** of quantum keys with **0% false negatives**.
 - **Sparse Bitmask Per-Key Debounce (`__builtin_ctz`)**: Iterates only active/bouncing matrix columns instead of scanning all 90 cells every cycle (~15–60× less debounce work). Includes **Auto Mode Debounce Profile** (**5 ms** `asym_eager_defer_pk` in Standard Mode for zero-chatter typing; **3 ms** in Game Mode), plus live **`Fn + V`** (`5 / 3 / 8 ms`) and **`Fn + C`** (`Asym` / `Sym Eager`) toggles.
 - **Per-Key Switch Health / Chatter Monitor (RAM-only)**: Automatically detects suspicious `< 25 ms` mechanical re-triggers per key so you can spot a degrading switch early (`terra_nova_ctl.py health` or Qt GUI *Switch Health* tab).
@@ -39,7 +39,15 @@ Unofficial, open-source community **QMK / Vial** firmware, **Browser WebHID Conf
   - **Moonlit Night**: Silver `Esc` moon, twinkling stars, subtle idle **Aurora Borealis** ribbons, silver moonlight glitter.
   - **Sakura Dawn**: Rose-gold dawn horizon, sakura-pink & lavender sky.
   - **Custom Slot (`0xFC 0x0B`)**: 7 editable live colors (`sun`, `sky_left`, `sky_right`, `cloud`, `ocean_top`, `ocean_deep`, `glint`), 5 built-in presets (*Bioluminescent Lagoon*, *Synthwave*, *Emerald Fjord*, *Volcanic Ember*, *Arctic Ice*), and `.json` export/import shared between the Web App, Qt6 GUI, and CLI.
-- **Audio-Reactive Seascape Wave Sync (`0xFC 0x0C`)**: Zero extra MCU SRAM! The GitHub Pages Web App analyzes Microphone or Tab/System audio via Web Audio FFT and injects live bass/beat wave ripples directly into the Living Seascape shader (~16 Hz over RawHID, automatically paused in Safe Mode or Game Mode).
+- **Audio-Reactive Seascape Wave Sync (`0xFC 0x0C`) & Standard-Mode Hardware OSD Bar (`0xFC 0x0D`)**: Zero extra MCU SRAM for audio ripples and just `16 B` static RAM for hardware OSD bars (`0` EEPROM wear, Safe Mode protected). Supports live **1–0 System Volume & Mute OSD bars**, **F1–F12 Audio VU / CPU / RAM / C4 meters**, and **outer-edge kill / media / API notification flashes** even in Standard Mode (while SOCD stays permanently locked OFF in Standard Mode).
+
+### Native Compiled Desktop Apps, Deep Dormant Standby & Local Control API
+- **Two-Mode Native Rust Binary (`terra-nova`, ~6 MB):** Runs as a headless OS menu-bar/tray daemon (zero GPU context in memory when window is closed; opening Control Center spawns an ephemeral `--ui` process whose GPU RAM returns to the OS immediately on close).
+- **Deep Dormant Low-Power Standby:** Automatically tears down all audio capture streams, volume/metrics pollers, active-window watchers, and game workers whenever no Terra Nova keyboard/dongle is plugged in, sleeping in a single 4-second presence check until reconnect.
+- **Native OS Audio & Visualizations:** **macOS 14.2+ CoreAudio Process Taps** (native desktop audio with zero virtual driver + `cpal`/BlackHole fallback), **Windows WASAPI loopback + SMTC**, and **Linux PipeWire/PulseAudio monitor + MPRIS2**.
+- **Game Integrations & Logitech G HUB:** 1-click Steam config installers for **Counter-Strike 2 (CS2)** and **Dota 2** GSI, **League of Legends** Live Client Data support, Standard-Mode game visual mirroring, upgraded [`host/ghub_terra_nova_bridge.lua`](host/ghub_terra_nova_bridge.lua) + zero-permission `terra-nova --send ...` G HUB macro recipes.
+- **Loopback Local Control REST + SSE API (`http://127.0.0.1:27182/api/v1/`):** Optional Bearer token, full OpenAPI 3.0 spec ([`docs/api/openapi.json`](docs/api/openapi.json)), and SSE live push stream (`/api/v1/events`) for OBS, Stream Deck, Home Assistant, and custom game mods.
+- **Native Direct USB WB32 DFU Flasher:** Vendored `libusb` (`rusb`) — zero external `wb32-dfu-updater_cli` required, with Release Version Picker (`v1.2.0` / `v1.1.0` / `v1.0.0`), SHA-256 verification, 128 KB backup, Option Bytes protection, and per-page readback verification.
 - **Reactive Ocean & Gentle Rain (`Fn + R`)**: Small travelling waves & tactile keypress splashes (O(1) 16-bit column bitmask) on typing, towering whitecap Great Waves on `Space` or fast typing, plus optional falling rain droplets (`Fn + R`).
 - **Live Typing WPM Bar (`Fn + Tab` hold)**: Rolling 6-second WPM bar across `1–0` (10–100+ WPM, color-graded cyan → emerald → gold → magenta) stored inside the Seascape RAM overlay (0 B in Game Mode).
 
@@ -84,7 +92,23 @@ Unofficial, open-source community **QMK / Vial** firmware, **Browser WebHID Conf
 
 ---
 
-## Installing & Running the Qt6 Control Center (GUI + Built-In Flasher)
+## Installing the Native Desktop App (Recommended — Zero Python Required)
+
+Download the installer for your OS from [GitHub Releases](https://github.com/justadudeinbulgaria/dark-project-alu81a-terra-nova-firmware/releases):
+
+- **macOS (Apple Silicon):** Install **`TerraNova-v1.2.0-macos-arm64.pkg`** (guided installer into `/Applications/TerraNova.app`) or drag from **`TerraNova-v1.2.0-macos-arm64.dmg`**. *(Ad-hoc signed community build: on first launch, right-click → Open or allow in System Settings → Privacy & Security.)*
+- **Windows (x64):** Run **`TerraNova-v1.2.0-windows-x64-Setup.exe`** (Start Menu, optional launch-at-login `--minimized`, clean uninstaller) or extract portable **`TerraNova-v1.2.0-windows-x64.zip`**.
+- **Linux (x64):** Install **`terra-nova_1.2.0_amd64.deb`** (`sudo apt install ./terra-nova_1.2.0_amd64.deb` — automatically installs & reloads `/etc/udev/rules.d/99-terra-nova.rules`!) or extract **`TerraNova-v1.2.0-linux-x64.tar.gz`** and run `./install.sh`.
+
+```bash
+# Build native app & macOS installers from source (Rust 1.80+):
+cargo test --manifest-path native/Cargo.toml --workspace
+VERSION=1.2.0 ./native/packaging/macos/build_dmg.sh
+```
+
+---
+
+## Installing & Running the Portable Python Qt6 Control Center (Alternative)
 
 ### 1. Clone & Install Python Dependencies (Python 3.9+)
 
@@ -134,7 +158,7 @@ python3 -m venv .venv
 python3 host/terra_nova_gui.py
 ```
 
-*(Headless CLI is also available via `python3 host/terra_nova_ctl.py --help` — supports `status`, `theme`, `custom-theme`, `audio-pulse`, `flags`, `health`, `trainer-stats`, `trainer-live`, `tactical`, `alert`, `layer`, and `daemon`.)*
+*(Headless CLI is also available via `python3 host/terra_nova_ctl.py --help` — supports `status`, `theme`, `custom-theme`, `audio-pulse`, `osd`, `flags`, `health`, `trainer-stats`, `trainer-live`, `tactical`, `alert`, `layer`, and `daemon`.)*
 
 ---
 
@@ -173,7 +197,7 @@ The script automatically:
 1. Clones `vial-kb/vial-qmk` at exact verified commit `dd43959ae5c08d8a28d38a1acf7b04e86b14a344`.
 2. Symlinks `firmware/darkproject/terra_nova` and `firmware/westberry/wireless`.
 3. Compiles `darkproject/terra_nova:vial`.
-4. Runs all 5 C unit test suites (`test_bloom_filter`, `test_socd`, `test_movement_trainer`, `test_debounce`, `test_wls_nkro_opt`) and all 24 Python tests.
+4. Runs all 7 C unit test suites (`test_bloom_filter`, `test_socd`, `test_movement_trainer`, `test_debounce`, `test_wls_nkro_opt`, `test_smsg_retry`, `test_osd_bar`), all 27 Python tests, and the JS WebUSB/WebHID/manifest tests.
 5. Runs the static anti-brick hardware safety auditor (`tools/safety_audit.py`) across both firmware directories (enforcing verified output pins from [`docs/hardware_map.md`](docs/hardware_map.md), zero Option Bytes writes, zero hot-path EEPROM writes, and valid WB32 Cortex-M3 flash/SRAM bounds).
 6. Outputs `prebuilt/darkproject_terra_nova_vial.bin`, `.hex`, and `SHA256SUMS.txt`.
 
