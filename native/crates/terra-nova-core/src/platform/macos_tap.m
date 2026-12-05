@@ -254,3 +254,26 @@ void tn_macos_tap_stop(void *handle) {
     h->queue = nil;
     free(h);
 }
+
+void tn_macos_daemon_app_init(void) {
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        [app finishLaunching];
+    }
+}
+
+void tn_macos_daemon_pump(double timeout_sec) {
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        NSDate *until = [NSDate dateWithTimeIntervalSinceNow:timeout_sec];
+        NSEvent *ev = [app nextEventMatchingMask:NSEventMaskAny
+                                       untilDate:until
+                                          inMode:NSDefaultRunLoopMode
+                                         dequeue:YES];
+        if (ev) {
+            [app sendEvent:ev];
+            [app updateWindows];
+        }
+    }
+}

@@ -18,6 +18,16 @@ extern "C" {
         err_len: usize,
     ) -> *mut c_void;
     fn tn_macos_tap_stop(handle: *mut c_void);
+    fn tn_macos_daemon_app_init();
+    fn tn_macos_daemon_pump(timeout_sec: f64);
+}
+
+pub fn daemon_app_init() {
+    unsafe { tn_macos_daemon_app_init() };
+}
+
+pub fn daemon_pump(timeout_sec: f64) {
+    unsafe { tn_macos_daemon_pump(timeout_sec) };
 }
 
 pub fn get_system_volume() -> Option<VolumeState> {

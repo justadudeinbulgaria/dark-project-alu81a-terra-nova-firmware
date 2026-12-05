@@ -51,6 +51,16 @@ pub fn os_id() -> &'static str {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub fn macos_daemon_init() {
+    macos::daemon_app_init();
+}
+
+#[cfg(target_os = "macos")]
+pub fn macos_daemon_pump(timeout_sec: f64) {
+    macos::daemon_pump(timeout_sec);
+}
+
 pub fn get_system_volume() -> Option<VolumeState> {
     #[cfg(target_os = "macos")]
     {

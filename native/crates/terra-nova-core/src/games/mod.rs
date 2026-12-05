@@ -302,7 +302,7 @@ fn lol_live_loop(
     while !stop.load(Ordering::SeqCst) {
         let enabled = cfg.lock().map(|c| c.lol_live_enabled).unwrap_or(false);
         if !enabled || dormant.load(Ordering::SeqCst) || !lol_focused.load(Ordering::SeqCst) {
-            thread::sleep(Duration::from_millis(500));
+            thread::sleep(Duration::from_millis(1500));
             continue;
         }
         // Riot's Live Client Data serves self-signed HTTPS strictly on loopback 127.0.0.1:2999.

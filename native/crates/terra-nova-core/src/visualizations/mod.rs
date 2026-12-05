@@ -243,7 +243,7 @@ fn viz_worker_loop(shared: Arc<SharedViz>) {
             last_vol = None;
             last_layer = None;
             last_auto_theme = None;
-            thread::sleep(Duration::from_millis(250));
+            thread::sleep(Duration::from_millis(1000));
             continue;
         }
 

@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/terra-nova-core",
+    "crates/terra-nova-app",
 ]
 
 [workspace.package]
