@@ -8,7 +8,7 @@
 
 **Tech Stack:** C (QMK/Vial, ChibiOS WB32), Python 3 (`hidapi`, `pytest`, Binary Ninja / struct disassembly), ARM GCC (`arm-none-eabi-gcc`), `wb32-dfu-updater_cli`, `qmk` CLI.
 
-**Spec:** [2026-12-05-terra-nova-firmware-design.md](file:///Users/sk/Documents/firmware/docs/superpowers/specs/2026-12-05-terra-nova-firmware-design.md)
+**Spec:** [2026-12-05-terra-nova-firmware-design.md](../specs/2026-12-05-terra-nova-firmware-design.md)
 
 ## Global Constraints
 
@@ -45,7 +45,7 @@
 - Consumes: Connected keyboard in DFU (`0x342D:0xDFA0`) and optional connected 2.4 GHz dongle.
 - Produces: Verified stock binary (`backups/stock_backup.bin` or fallback `backups/Terra Nova_ansi_vial_V0017_20250218.hex`) and installed toolchain (`wb32-dfu-updater_cli`, `arm-none-eabi-gcc`, `qmk`, `pytest`).
 
-- [ ] **Step 1: Initialize git repo in `/Users/sk/Documents/firmware` and add `.gitignore`**
+- [ ] **Step 1: Initialize git repo in `<repo-root>` and add `.gitignore`**
 
 Create `.gitignore` ignoring `vial-qmk/`, `.venv/`, `__pycache__/`, `*.bin`, `*.elf`, and `backups/stock_backup.bin` (keep checksums, official `.hex` reference optional/local, docs, `tools/`, `tests/`, `host/`, and `firmware/` natively git-tracked). Initialize git (`git init`) and commit the design doc and plan.
 
@@ -231,7 +231,7 @@ Verify WB32 platform support exists in `vial-qmk/platforms/chibios/boards/` (`WB
 
 - [ ] **Step 2: Fetch `keyboards/westberry/wireless/*` into `firmware/westberry/wireless/` and symlink into `vial-qmk/`**
 
-Copy all 14 files from `WestberryTech/qmk_westberry@tri-mode:keyboards/westberry/wireless/` into `firmware/westberry/wireless/`, then create symlink `ln -sfn /Users/sk/Documents/firmware/firmware/westberry/wireless vial-qmk/keyboards/westberry/wireless`.
+Copy all 14 files from `WestberryTech/qmk_westberry@tri-mode:keyboards/westberry/wireless/` into `firmware/westberry/wireless/`, then create symlink `ln -sfn "$PWD/firmware/westberry/wireless" vial-qmk/keyboards/westberry/wireless`.
 
 - [ ] **Step 3: Reconcile `westberry/wireless` with `vial-qmk` APIs & `docs/hardware_map.md`**
 
@@ -275,7 +275,7 @@ git commit -m "feat: port Westberry tri-mode wireless stack for vial-qmk"
   - `bootmagic_scan()` override checking exact **`Ctrl + Esc`** matrix coordinates so user's DFU muscle memory stays 100% intact.
   - `keyboard_pre_init_kb()` / `keyboard_post_init_kb()`: Configure ONLY verified output pins (e.g., LED power gate MOSFET), leave all unverified pins Input, initialize `wireless_init()`, poll physical tri-mode switch (`USB` / `2.4G` / `BT`) and call `wireless_devs_change()`.
   - Export clean board helper functions: `terra_nova_read_os_switch(void)`, `terra_nova_read_mode_switch(void)`, `terra_nova_is_charging(void)`, `terra_nova_get_battery_pct(void)`, `terra_nova_set_rgb_power(bool on)` (and `g_led_config` verified from stock).
-- Create symlink `ln -sfn /Users/sk/Documents/firmware/firmware/darkproject/terra_nova vial-qmk/keyboards/darkproject/terra_nova`.
+- Create symlink `ln -sfn "$PWD/firmware/darkproject/terra_nova" vial-qmk/keyboards/darkproject/terra_nova`.
 
 - [ ] **Step 2: Create minimal Flash 1 bring-up keymap (`firmware/darkproject/terra_nova/keymaps/bringup/`)**
 
@@ -287,7 +287,7 @@ git commit -m "feat: port Westberry tri-mode wireless stack for vial-qmk"
 
 Run:
 ```bash
-QMK_HOME=/Users/sk/Documents/firmware/vial-qmk .venv/bin/qmk compile -kb darkproject/terra_nova -km bringup
+QMK_HOME="$PWD/vial-qmk" .venv/bin/qmk compile -kb darkproject/terra_nova -km bringup
 .venv/bin/python tools/safety_audit.py \
   --hardware-map docs/hardware_map.md \
   --bin vial-qmk/darkproject_terra_nova_bringup.bin \
@@ -575,7 +575,7 @@ git commit -m "feat: add 0xFF60 vendor RawHID router and cross-platform Windows/
 
 Run:
 ```bash
-QMK_HOME=/Users/sk/Documents/firmware/vial-qmk .venv/bin/qmk compile -kb darkproject/terra_nova -km vial
+QMK_HOME="$PWD/vial-qmk" .venv/bin/qmk compile -kb darkproject/terra_nova -km vial
 arm-none-eabi-size vial-qmk/.build/darkproject_terra_nova_vial.elf
 ```
 Confirm binary size + wear-leveling `backing_size` fits cleanly inside 256 KB (`262144` bytes) with ≥4 KB safety margin; maximize macro buffer (4–8 KB+) within the remaining EEPROM budget if space allows.

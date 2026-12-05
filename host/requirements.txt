@@ -1,2 +1,6 @@
-# Windows/macOS/Linux: cython-hidapi bundles hidapi.dll on Windows wheels (no extra DLL setup)
+# Cross-platform dependencies for Terra Nova CLI & Qt6 Control Center (Windows / macOS / Linux)
+# hidapi: bundles hidapi.dll on Windows wheels; uses system/Homebrew libhidapi on macOS & Linux
 hidapi>=0.14.0
+# PySide6-Essentials: lightweight Qt6 Core/Gui/Widgets (~3x smaller than full PySide6, LGPL-3.0).
+# Note: host/terra_nova_gui.py also falls back automatically to PyQt6 if installed via system packages.
+PySide6-Essentials>=6.6.0

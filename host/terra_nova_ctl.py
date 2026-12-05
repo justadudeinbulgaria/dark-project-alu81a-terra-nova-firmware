@@ -576,7 +576,7 @@ class TerraNovaHID:
         matches.sort(key=lambda d: (1 if d.get("release_number") == 0x0100 else 0))
         return matches
 
-    def close(self) -> None:
+    def _close_unlocked(self) -> None:
         if self._dev is not None:
             try:
                 self._dev.close()
@@ -584,9 +584,13 @@ class TerraNovaHID:
                 pass
             self._dev = None
 
+    def close(self) -> None:
+        with self._lock:
+            self._close_unlocked()
+
     def connect(self) -> bool:
         with self._lock:
-            self.close()
+            self._close_unlocked()
             candidates = self._list_candidates()
             if not candidates:
                 return False
@@ -630,7 +634,7 @@ class TerraNovaHID:
                 resp = self._exchange_unlocked(self._dev, packet, timeout_ms=timeout_ms)
                 if resp:
                     return resp
-                self.close()
+                self._close_unlocked()
 
         if not self.connect():
             return None
@@ -639,7 +643,7 @@ class TerraNovaHID:
                 return None
             resp = self._exchange_unlocked(self._dev, packet, timeout_ms=timeout_ms)
             if not resp:
-                self.close()
+                self._close_unlocked()
             return resp
 
     def get_status(self) -> Optional[TerraNovaStatus]:
@@ -767,6 +771,96 @@ def get_foreground_app() -> Optional[str]:
             return out.strip() or None
         except Exception:
             return None
+
+    if sys.platform.startswith("linux"):
+        return _get_linux_foreground_app()
+
+    return None
+
+
+def _get_linux_foreground_app() -> Optional[str]:
+    """Detect active window application name on Linux (X11, Hyprland, Sway/i3, KDE Wayland)."""
+    # 1. Hyprland (Wayland)
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        try:
+            out = subprocess.check_output(["hyprctl", "activewindow", "-j"], text=True, stderr=subprocess.DEVNULL, timeout=0.6)
+            data = json.loads(out)
+            cls = str(data.get("class") or data.get("initialClass") or "").strip()
+            if cls:
+                return cls
+        except Exception:
+            pass
+
+    # 2. Sway / i3
+    if os.environ.get("SWAYSOCK") or os.environ.get("I3SOCK"):
+        cmd = ["swaymsg", "-t", "get_tree"] if os.environ.get("SWAYSOCK") else ["i3-msg", "-t", "get_tree"]
+        try:
+            out = subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL, timeout=0.6)
+            tree = json.loads(out)
+            stack = [tree]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, dict):
+                    if node.get("focused"):
+                        app_id = node.get("app_id") or (node.get("window_properties") or {}).get("class")
+                        if app_id:
+                            return str(app_id).strip()
+                    stack.extend(node.get("nodes", []))
+                    stack.extend(node.get("floating_nodes", []))
+        except Exception:
+            pass
+
+    # 3. X11 via xdotool -> /proc/<pid>/comm
+    try:
+        pid_str = subprocess.check_output(
+            ["xdotool", "getactivewindow", "getwindowpid"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=0.6,
+        ).strip()
+        if pid_str.isdigit():
+            comm = Path(f"/proc/{pid_str}/comm").read_text(encoding="utf-8", errors="ignore").strip()
+            if comm:
+                return comm
+    except Exception:
+        pass
+
+    # 4. KDE Wayland via kdotool
+    try:
+        cls = subprocess.check_output(
+            ["kdotool", "getactivewindow", "getwindowclassname"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=0.6,
+        ).strip()
+        if cls:
+            return cls
+    except Exception:
+        pass
+
+    # 5. X11 fallback via xprop
+    try:
+        active = subprocess.check_output(
+            ["xprop", "-root", "_NET_ACTIVE_WINDOW"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=0.6,
+        )
+        wid = active.strip().split()[-1]
+        if wid.startswith("0x") and wid != "0x0":
+            pid_line = subprocess.check_output(
+                ["xprop", "-id", wid, "_NET_WM_PID"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=0.6,
+            )
+            pid_str = pid_line.strip().split()[-1]
+            if pid_str.isdigit():
+                comm = Path(f"/proc/{pid_str}/comm").read_text(encoding="utf-8", errors="ignore").strip()
+                if comm:
+                    return comm
+    except Exception:
+        pass
 
     return None
 

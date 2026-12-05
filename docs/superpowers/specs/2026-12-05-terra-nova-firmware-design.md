@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-05  
 **Target Hardware:** Dark Project ALU81A Terra Nova (V1, ANSI layout, Westberry Tech WB32F3G71 / WB32FQ95, ARM Cortex-M3, 256 KB Flash, ROM DFU `0x342D:0xDFA0`)  
-**Workspace:** `/Users/sk/Documents/firmware`
+**Workspace:** `<repo-root>`
 
 ---
 

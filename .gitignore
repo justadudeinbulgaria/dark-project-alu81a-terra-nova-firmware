@@ -11,6 +11,11 @@ __pycache__/
 *.d
 *.map
 
-# Keep raw personal flash dump local (checksums stay tracked)
+# Track verified prebuilt custom release artifacts
+!prebuilt/darkproject_terra_nova_vial.bin
+!prebuilt/darkproject_terra_nova_vial.hex
+
+# Keep raw personal/proprietary stock flash dumps local (checksums stay tracked)
 backups/stock_backup.bin
+backups/*.hex
 backups/*.zip
