@@ -286,7 +286,7 @@ static void tn_seed_default_key_overrides_once(void) {
                              vial_ko_enabled,
     };
     dynamic_keymap_set_key_override(0, &ko);
-    reload_key_override();
+    vial_init();
     eeconfig_update_user(TN_EECONFIG_SEED_MAGIC);
 #endif
 }

@@ -8,9 +8,9 @@
 #define VIAL_UNLOCK_COMBO_ROWS {0, 3}
 #define VIAL_UNLOCK_COMBO_COLS {0, 12}
 
-/* Expanded EEPROM on 512 KB external SPI NOR flash (10 KB logical RAM cache, 64 KB backing block) */
+/* Expanded EEPROM on 512 KB external SPI NOR flash (8 KB logical RAM cache, 64 KB backing block = 8x wear leveling) */
 #undef WEAR_LEVELING_LOGICAL_SIZE
-#define WEAR_LEVELING_LOGICAL_SIZE 10240
+#define WEAR_LEVELING_LOGICAL_SIZE 8192
 #undef WEAR_LEVELING_BACKING_SIZE
 #define WEAR_LEVELING_BACKING_SIZE 65536
 
@@ -25,13 +25,17 @@
 #define USB_POLLING_INTERVAL_MS 1
 #define QMK_KEYS_PER_SCAN 12
 #define MATRIX_IO_DELAY 10
-#define FORCE_NKRO
+#define NKRO_DEFAULT_ON true
 #define DEBOUNCE 5
 
 /* Programmable key logic: home-row mods, permissive/chordal hold, caps word */
 #define TAPPING_TERM 200
-#define PERMISSIVE_HOLD
-#define CHORDAL_HOLD
+#ifndef PERMISSIVE_HOLD
+#    define PERMISSIVE_HOLD
+#endif
+#ifndef CHORDAL_HOLD
+#    define CHORDAL_HOLD
+#endif
 #define BOTH_SHIFTS_TURNS_ON_CAPS_WORD
 
 /* Two-stage idle & deep sleep (no dropped first keypress after short pauses) */

@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "quantum_keycodes.h"
 #include "socd.h"
 
 /* Fixed layer contract (Layers 0..3 reserved; Layers 4..9 free for Vial & RawHID) */
