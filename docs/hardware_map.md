@@ -89,6 +89,11 @@
 
 ## 7. Machine-Readable Safety Allowlist (`tools/safety_audit.py`)
 
+**Toolchain / Base Tree:**
+- `vial-qmk` commit: `dd43959ae5c08d8a28d38a1acf7b04e86b14a344`
+- VIA/Vial RawHID command IDs verified in `quantum/via.h`: `0x01..0x13` (VIA), `0xFE` (`id_vial_prefix`), `0xFF` (`id_unhandled`) -> **`0xFC`** is confirmed free for vendor RawHID routing via `raw_hid_receive_kb()`.
+- `vial-qmk` dispatches `raw_hid_send()` natively via `host_driver_t.send_raw_hid`, so `wireless_driver.send_raw_hid = wireless_send_raw_hid` replaces `md_raw.h`'s legacy `__LINE__` macro hack cleanly.
+
 Every pin below is **explicitly proven** as an Output or Alternate-Function Output in `backups/stock_backup.bin`. All other GPIO pins MUST remain Input (floating or weak pull-up).
 
 ```json
