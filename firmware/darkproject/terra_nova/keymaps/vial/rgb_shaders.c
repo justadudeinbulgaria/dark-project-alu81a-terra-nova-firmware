@@ -250,6 +250,59 @@ void rgb_shaders_render(uint8_t led_min, uint8_t led_max) {
         }
     }
 
+    /* 1b. Transient RawHID Standard/Game Hardware OSD Bar (0xFC 0x0D) */
+    rawhid_osd_t osd = rawhid_get_osd_state();
+    if (osd.active) {
+        uint8_t master = bright;
+        if ((osd.flags & TN_OSD_FLAG_FADE) && osd.style != TN_OSD_STYLE_VU && osd.dur_ms > 250U) {
+            uint32_t rem = (osd.dur_ms > osd.elapsed_ms) ? (osd.dur_ms - osd.elapsed_ms) : 0U;
+            if (rem < 250U) {
+                master = (uint8_t)(((uint32_t)master * rem) / 250U);
+            }
+        }
+        if (osd.style == TN_OSD_STYLE_PULSE) {
+            uint8_t p = sin8((uint8_t)(sync_timer_read32() >> 2));
+            master    = tn_scale_u8(master, (uint8_t)(90U + ((uint16_t)p * 165U) / 255U));
+        }
+        if (osd.style == TN_OSD_STYLE_EDGE_FLASH || osd.row_sel == TN_OSD_ROW_EDGES) {
+            uint32_t rem = (osd.dur_ms > osd.elapsed_ms) ? (osd.dur_ms - osd.elapsed_ms) : 0U;
+            uint8_t  ef  = (osd.dur_ms > 0U) ? (uint8_t)(((uint32_t)master * rem) / osd.dur_ms) : master;
+            uint8_t  er  = tn_scale_u8(osd.r, ef);
+            uint8_t  eg  = tn_scale_u8(osd.g, ef);
+            uint8_t  eb  = tn_scale_u8(osd.b, ef);
+            static const uint8_t edge_rc[][2] = {
+                {0, 0}, {1, 0}, {2, 0}, {3, 0}, {4, 0}, {5, 0},
+                {0, 13}, {1, 14}, {2, 14}, {3, 13}, {4, 13}, {5, 14},
+            };
+            for (uint8_t k = 0; k < (uint8_t)(sizeof(edge_rc) / sizeof(edge_rc[0])); k++) {
+                uint8_t led = g_led_config.matrix_co[edge_rc[k][0]][edge_rc[k][1]];
+                if (led != NO_LED && led >= led_min && led < led_max) {
+                    rgb_matrix_set_color(led, er, eg, eb);
+                }
+            }
+        } else {
+            uint8_t row    = (osd.row_sel == TN_OSD_ROW_NUMBERS) ? 1U : 0U;
+            uint8_t count  = (osd.row_sel == TN_OSD_ROW_NUMBERS) ? 10U : 12U;
+            bool    trough = (osd.flags & TN_OSD_FLAG_TROUGH) != 0U;
+            for (uint8_t i = 0; i < count; i++) {
+                uint8_t led = g_led_config.matrix_co[row][1U + i];
+                if (led == NO_LED || led < led_min || led >= led_max) {
+                    continue;
+                }
+                uint8_t seg = (osd.style == TN_OSD_STYLE_PULSE && osd.level == 0U)
+                                  ? 255U
+                                  : tn_osd_segment_scale(i, count, osd.level);
+                if (seg > 0U) {
+                    uint8_t sc = tn_scale_u8(master, seg);
+                    rgb_matrix_set_color(led, tn_scale_u8(osd.r, sc), tn_scale_u8(osd.g, sc), tn_scale_u8(osd.b, sc));
+                } else if (trough) {
+                    uint8_t tr = tn_scale_u8(master, 28U);
+                    rgb_matrix_set_color(led, tn_scale_u8(osd.r, tr) >> 1, tn_scale_u8(osd.g, tr) >> 1, tn_scale_u8(osd.b, tr));
+                }
+            }
+        }
+    }
+
     /* 2. Fn + Esc live 1..0 battery percentage bar (highest interactive priority) */
     if (tn_is_bat_bar_active()) {
         uint8_t pct = terra_nova_get_battery_pct();

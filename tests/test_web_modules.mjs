@@ -32,10 +32,12 @@ import {
 import {
   CMD_AUDIO_PULSE,
   CMD_SET_CUSTOM_THEME,
+  CMD_SET_OSD_BAR,
   CUSTOM_THEME_PRESETS,
   VENDOR_PREFIX,
   buildAudioPulsePacket,
   buildSetCustomThemePacket,
+  buildSetOsdBarPacket,
   buildSetRuntimeFlagsPacket,
   buildSetTacticalPacket,
   buildSetThemePacket,
@@ -254,6 +256,11 @@ function makeBin(msp, reset, size = 8192) {
   assert.deepEqual(Array.from(pap.subarray(0, 5)), [VENDOR_PREFIX, CMD_AUDIO_PULSE, 210, 1, 7]);
   const papWild = buildAudioPulsePacket(300, false, 99);
   assert.deepEqual(Array.from(papWild.subarray(0, 5)), [VENDOR_PREFIX, CMD_AUDIO_PULSE, 255, 0, 0xff]);
+
+  // Hardware OSD Bar (0xFC 0x0D)
+  const posd = buildSetOsdBarPacket({ style: 0, rowSel: 1, level: 65, r: 56, g: 189, b: 248, dur100ms: 15, trough: true, fade: true });
+  assert.equal(posd.byteLength, 32);
+  assert.deepEqual(Array.from(posd.subarray(0, 10)), [VENDOR_PREFIX, CMD_SET_OSD_BAR, 0, 1, 65, 56, 189, 248, 15, 0x03]);
 }
 
 // 6. 81-key Visual Map layout & FN_MAP integrity

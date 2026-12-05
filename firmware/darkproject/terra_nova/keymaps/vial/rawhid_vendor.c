@@ -23,6 +23,22 @@ static uint8_t  g_alert_b           = 0;
 static uint32_t g_alert_start_ms    = 0;
 static uint32_t g_alert_duration_ms = 0;
 
+/* 16-byte packed RAM state for TN_CMD_SET_OSD_BAR (0xFC 0x0D) — zero EEPROM wear */
+typedef struct {
+    uint32_t start_ms;
+    uint32_t dur_ms;
+    uint8_t  style;
+    uint8_t  row_sel;
+    uint8_t  level;
+    uint8_t  r;
+    uint8_t  g;
+    uint8_t  b;
+    uint8_t  flags;
+    uint8_t  active;
+} rawhid_osd_ram_t;
+
+static rawhid_osd_ram_t g_osd = {0};
+
 static inline void put_u16_le(uint8_t *dst, uint16_t v) {
     dst[0] = (uint8_t)(v & 0xFFU);
     dst[1] = (uint8_t)((v >> 8) & 0xFFU);
@@ -37,6 +53,33 @@ static inline void put_u32_le(uint8_t *dst, uint32_t v) {
 
 void rawhid_clear_alert(void) {
     g_alert_active = false;
+}
+
+void rawhid_clear_osd(void) {
+    g_osd.active = 0U;
+}
+
+rawhid_osd_t rawhid_get_osd_state(void) {
+    uint32_t elapsed = 0U;
+    if (g_osd.active) {
+        elapsed = sync_timer_elapsed32(g_osd.start_ms);
+        if (elapsed >= g_osd.dur_ms) {
+            g_osd.active = 0U;
+        }
+    }
+    rawhid_osd_t st = {
+        .active     = g_osd.active != 0U,
+        .style      = g_osd.style,
+        .row_sel    = g_osd.row_sel,
+        .level      = g_osd.level,
+        .r          = g_osd.r,
+        .g          = g_osd.g,
+        .b          = g_osd.b,
+        .flags      = g_osd.flags,
+        .elapsed_ms = elapsed,
+        .dur_ms     = g_osd.dur_ms,
+    };
+    return st;
 }
 
 rawhid_alert_t rawhid_get_alert_state(void) {
@@ -295,6 +338,35 @@ bool rawhid_vendor_handle(uint8_t *data, uint8_t length) {
             }
             kanagawa_inject_audio(data[2], data[3] != 0U, data[4]);
             data[2] = 1;
+            return true;
+        }
+
+        case TN_CMD_SET_OSD_BAR: {
+            if (length < 10) {
+                return false;
+            }
+            uint8_t style     = data[2];
+            uint8_t dur_100ms = data[8];
+            if (style == TN_OSD_STYLE_CLEAR || dur_100ms == 0U) {
+                g_osd.active = 0U;
+            } else {
+                if (dur_100ms > 250U) {
+                    dur_100ms = 250U;
+                }
+                g_osd.style    = style;
+                g_osd.row_sel  = data[3];
+                g_osd.level    = (data[4] > 100U) ? 100U : data[4];
+                g_osd.r        = data[5];
+                g_osd.g        = data[6];
+                g_osd.b        = data[7];
+                g_osd.flags    = data[9];
+                g_osd.start_ms = sync_timer_read32();
+                g_osd.dur_ms   = (uint32_t)dur_100ms * 100UL;
+                g_osd.active   = 1U;
+            }
+            data[2] = g_osd.active;
+            data[3] = g_osd.style;
+            data[4] = g_osd.level;
             return true;
         }
 

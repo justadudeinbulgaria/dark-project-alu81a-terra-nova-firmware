@@ -47,6 +47,8 @@ cc -std=c11 -Wall -Wextra -Werror -I"$REPO_ROOT/firmware/westberry/wireless" \
     "$REPO_ROOT/tests/test_wls_nkro_opt.c" -o "$TEST_BIN_DIR/tn_test_wls" && "$TEST_BIN_DIR/tn_test_wls"
 cc -std=c11 -Wall -Wextra -Werror \
     "$REPO_ROOT/tests/test_smsg_retry.c" -o "$TEST_BIN_DIR/tn_test_smsg_retry" && "$TEST_BIN_DIR/tn_test_smsg_retry"
+cc -std=c11 -Wall -Wextra -Werror -I"$REPO_ROOT/firmware/darkproject/terra_nova/keymaps/vial" \
+    "$REPO_ROOT/tests/test_osd_bar.c" -o "$TEST_BIN_DIR/tn_test_osd" && "$TEST_BIN_DIR/tn_test_osd"
 
 echo "==> Running Python unit tests ..."
 "$PYTHON" -m pytest -q "$REPO_ROOT/tools/test_safety_audit.py" "$REPO_ROOT/tests/test_rawhid_protocol.py" "$REPO_ROOT/tests/test_gui_flasher.py"

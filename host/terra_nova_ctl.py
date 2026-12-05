@@ -43,6 +43,10 @@ CMD_GET_HEALTH = 0x09
 CMD_RESET_HEALTH = 0x0A
 CMD_SET_CUSTOM_THEME = 0x0B
 CMD_AUDIO_PULSE = 0x0C
+CMD_SET_OSD_BAR = 0x0D
+
+OSD_STYLE_IDS = {"bar": 0, "pulse": 1, "edge_flash": 2, "vu": 3, "clear": 0xFF}
+OSD_ROW_IDS = {"fn": 0, "numbers": 1, "edges": 2}
 
 THEME_NAMES = {
     0: "sunset",
@@ -406,6 +410,39 @@ def build_audio_pulse_packet(energy: int, beat: bool = False, col_hint: int = 0x
     e = max(0, min(255, int(energy)))
     c = 0xFF if col_hint >= 15 or col_hint < 0 else int(col_hint)
     return _pad32(bytes([VENDOR_PREFIX, CMD_AUDIO_PULSE, e, 1 if beat else 0, c]))
+
+
+def build_set_osd_bar_packet(
+    style: Union[int, str],
+    row_sel: Union[int, str],
+    level: int,
+    r: int,
+    g: int,
+    b: int,
+    dur_100ms: int,
+    trough: bool = True,
+    fade: bool = True,
+) -> bytes:
+    st = OSD_STYLE_IDS[style.strip().lower()] if isinstance(style, str) else int(style) & 0xFF
+    rw = OSD_ROW_IDS[row_sel.strip().lower()] if isinstance(row_sel, str) else max(0, min(2, int(row_sel)))
+    lvl = max(0, min(100, int(level)))
+    flags = (0x01 if trough else 0) | (0x02 if fade else 0)
+    return _pad32(
+        bytes(
+            [
+                VENDOR_PREFIX,
+                CMD_SET_OSD_BAR,
+                st,
+                rw,
+                lvl,
+                max(0, min(255, int(r))),
+                max(0, min(255, int(g))),
+                max(0, min(255, int(b))),
+                max(0, min(250, int(dur_100ms))),
+                flags,
+            ]
+        )
+    )
 
 
 def parse_status_reply(reply: bytes) -> Optional[TerraNovaStatus]:
@@ -788,6 +825,23 @@ class TerraNovaHID:
         resp = self.exchange(build_audio_pulse_packet(energy, beat=beat, col_hint=col_hint))
         return bool(resp and resp[0] == VENDOR_PREFIX and resp[1] == CMD_AUDIO_PULSE)
 
+    def set_osd_bar(
+        self,
+        style: Union[int, str],
+        row_sel: Union[int, str],
+        level: int,
+        r: int,
+        g: int,
+        b: int,
+        dur_100ms: int,
+        trough: bool = True,
+        fade: bool = True,
+    ) -> bool:
+        resp = self.exchange(
+            build_set_osd_bar_packet(style, row_sel, level, r, g, b, dur_100ms, trough=trough, fade=fade)
+        )
+        return bool(resp and resp[0] == VENDOR_PREFIX and resp[1] == CMD_SET_OSD_BAR)
+
 
 def get_foreground_app() -> Optional[str]:
     """Return active foreground process/app name on Windows or macOS."""
@@ -1134,6 +1188,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_aud.add_argument("--beat", action="store_true", help="Spawn a bass-drop Great Wave")
     p_aud.add_argument("--col", type=int, default=255, help="Optional column hint 0..14 (255=auto)")
 
+    p_osd = sub.add_parser("osd", help="Render Standard/Game Mode hardware OSD bar or edge flash (RAM)")
+    p_osd.add_argument("style", choices=["bar", "pulse", "edge_flash", "vu", "clear"])
+    p_osd.add_argument("--row", choices=["fn", "numbers", "edges"], default="numbers")
+    p_osd.add_argument("--level", type=int, default=50)
+    p_osd.add_argument("--r", type=int, default=56)
+    p_osd.add_argument("--g", type=int, default=189)
+    p_osd.add_argument("--b", type=int, default=248)
+    p_osd.add_argument("--dur", type=int, default=15, help="Duration in 100ms ticks (0=clear)")
+    p_osd.add_argument("--no-trough", action="store_true")
+    p_osd.add_argument("--no-fade", action="store_true")
+
     p_daemon = sub.add_parser("daemon", help="Run active-window layer switcher + optional CS2 GSI bridge")
     p_daemon.add_argument("--config", type=Path, default=None)
     p_daemon.add_argument("--cs2-gsi-port", type=int, default=59873, help="Local CS2 GSI port (0 to disable)")
@@ -1298,6 +1363,21 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         if args.cmd == "audio-pulse":
             ok = client.send_audio_pulse(args.energy, beat=args.beat, col_hint=args.col)
+            print("OK" if ok else "FAILED")
+            return 0 if ok else 1
+
+        if args.cmd == "osd":
+            ok = client.set_osd_bar(
+                args.style,
+                args.row,
+                args.level,
+                args.r,
+                args.g,
+                args.b,
+                args.dur,
+                trough=not args.no_trough,
+                fade=not args.no_fade,
+            )
             print("OK" if ok else "FAILED")
             return 0 if ok else 1
 

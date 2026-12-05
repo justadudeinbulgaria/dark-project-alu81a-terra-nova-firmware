@@ -22,6 +22,7 @@ export const CMD_GET_HEALTH = 0x09;
 export const CMD_RESET_HEALTH = 0x0a;
 export const CMD_SET_CUSTOM_THEME = 0x0b;
 export const CMD_AUDIO_PULSE = 0x0c;
+export const CMD_SET_OSD_BAR = 0x0d;
 
 export const DEV_NAMES = {
   0: "USB",
@@ -151,6 +152,36 @@ export function buildAudioPulsePacket(energy, beat = false, colHint = 0xff) {
   const e = Math.max(0, Math.min(255, energy | 0));
   const c = colHint >= 0 && colHint < 15 ? colHint | 0 : 0xff;
   return pad32([VENDOR_PREFIX, CMD_AUDIO_PULSE, e, beat ? 1 : 0, c]);
+}
+
+export function buildSetOsdBarPacket({
+  style = 0,
+  rowSel = 1,
+  level = 50,
+  r = 56,
+  g = 189,
+  b = 248,
+  dur100ms = 15,
+  trough = true,
+  fade = true,
+} = {}) {
+  const styleMap = { bar: 0, pulse: 1, edge_flash: 2, vu: 3, clear: 0xff };
+  const rowMap = { fn: 0, numbers: 1, edges: 2 };
+  const st = typeof style === "string" ? (styleMap[style.toLowerCase()] ?? 0) : style & 0xff;
+  const rw = typeof rowSel === "string" ? (rowMap[rowSel.toLowerCase()] ?? 1) : Math.max(0, Math.min(2, rowSel | 0));
+  const flags = (trough ? 0x01 : 0) | (fade ? 0x02 : 0);
+  return pad32([
+    VENDOR_PREFIX,
+    CMD_SET_OSD_BAR,
+    st,
+    rw,
+    Math.max(0, Math.min(100, level | 0)),
+    Math.max(0, Math.min(255, r | 0)),
+    Math.max(0, Math.min(255, g | 0)),
+    Math.max(0, Math.min(255, b | 0)),
+    Math.max(0, Math.min(250, dur100ms | 0)),
+    flags,
+  ]);
 }
 
 export function buildSetAlertPacket(r, g, b, dur100ms) {
@@ -474,5 +505,10 @@ export class TerraNovaWebHid {
   async sendAudioPulse(energy, beat = false, colHint = 0xff) {
     const r = await this.exchange(buildAudioPulsePacket(energy, beat, colHint), 180);
     return Boolean(r && r[0] === VENDOR_PREFIX && r[1] === CMD_AUDIO_PULSE);
+  }
+
+  async setOsdBar(opts) {
+    const r = await this.exchange(buildSetOsdBarPacket(opts), 220);
+    return Boolean(r && r[0] === VENDOR_PREFIX && r[1] === CMD_SET_OSD_BAR);
   }
 }

@@ -23,6 +23,7 @@ from terra_nova_ctl import (  # noqa: E402
     build_set_alert_packet,
     build_set_app_layer_packet,
     build_set_custom_theme_packet,
+    build_set_osd_bar_packet,
     build_set_runtime_flags_packet,
     build_set_tactical_packet,
     build_set_theme_packet,
@@ -321,4 +322,14 @@ def test_custom_theme_and_audio_pulse_packets():
     assert len(p_aud) == 32
     assert p_aud[:5] == bytes([0xFC, 0x0C, 210, 1, 7])
     assert build_audio_pulse_packet(120, beat=False)[:5] == bytes([0xFC, 0x0C, 120, 0, 0xFF])
+
+
+def test_osd_bar_packet_encoding():
+    pkt = build_set_osd_bar_packet(0, 1, 65, 56, 189, 248, 15, trough=True, fade=True)
+    assert len(pkt) == 32
+    assert pkt[:10] == bytes([0xFC, 0x0D, 0, 1, 65, 56, 189, 248, 15, 0x03])
+
+    clr = build_set_osd_bar_packet(0xFF, 1, 0, 0, 0, 0, 0, trough=False, fade=False)
+    assert clr[:10] == bytes([0xFC, 0x0D, 0xFF, 1, 0, 0, 0, 0, 0, 0x00])
+
 
